@@ -305,7 +305,7 @@ function handleAdminGetLeaveBalances(params) {
     if (!admin.ok) return admin;
 
     const tz = Session.getScriptTimeZone();
-    const values = getLeaveBalanceSheet().getDataRange().getValues();
+    const values = syncAnnualLeave_().values;   // 先把過了週年日的特休推進
     const nameMap = getEmployeeNameMap_();
     const list = [];
     const seen = new Set();
@@ -324,6 +324,7 @@ function handleAdminGetLeaveBalances(params) {
         name: nameMap[uid] || String(row[1] || ''),
         hireDate: isDateValue_(hire) ? Utilities.formatDate(hire, tz, 'yyyy-MM-dd') : String(hire || ''),
         balances: balances,
+        annual: annualLeaveDetail_(row),
         updatedAt: isDateValue_(updated) ? Utilities.formatDate(updated, tz, 'yyyy-MM-dd HH:mm') : String(updated || ''),
         exists: true
       });
@@ -337,7 +338,8 @@ function handleAdminGetLeaveBalances(params) {
       seen.add(uid);
       const balances = {};
       LEAVE_BALANCE_TYPES.forEach(type => { balances[type] = 0; });
-      list.push({ userId: uid, name: nameMap[uid] || String(empValues[i][2] || ''), hireDate: '', balances: balances, updatedAt: '', exists: false });
+      list.push({ userId: uid, name: nameMap[uid] || String(empValues[i][2] || ''), hireDate: '', balances: balances,
+                  annual: { hasHireDate: false, remaining: 0 }, updatedAt: '', exists: false });
     }
 
     list.sort((a, b) => a.name.localeCompare(b.name));
@@ -350,7 +352,9 @@ function handleAdminGetLeaveBalances(params) {
 
 /**
  * API：設定一位員工的假期餘額
- * 參數：employeeId、balances（JSON：{ 假別: 小時 }，只改有給的假別）、hireDate（yyyy-MM-dd，可省略）
+ * 參數：employeeId、balances（JSON：{ 假別: 小時 }，只改有給的假別）、hireDate（yyyy-MM-dd，可省略）、
+ *       annual（JSON：{ granted, carried, used } 小時，特休本期應給／上期未休／本期已休，可省略；
+ *       有給就用它算特休剩餘，忽略 balances 裡的 ANNUAL_LEAVE）
  */
 function handleAdminSetLeaveBalance(params) {
   try {
@@ -382,11 +386,31 @@ function handleAdminSetLeaveBalance(params) {
       hireDate = parsePunchDateTime_(params.hireDate, '00:00');
       if (!hireDate) return { ok: false, code: 'RECORDS_DATE', msg: '到職日格式不正確' };
     }
+    let annual = null;
+    if (params.annual) {
+      try {
+        annual = JSON.parse(params.annual);
+      } catch (e) {
+        return { ok: false, code: 'RECORDS_INVALID', msg: '特休資料格式錯誤' };
+      }
+      for (const key of ['granted', 'carried', 'used']) {
+        const hours = Number(annual[key]);
+        if (!isFinite(hours) || hours < 0 || hours > 9999) {
+          return { ok: false, code: 'RECORDS_HOURS', msg: '時數要是 0～9999 的數字' };
+        }
+        annual[key] = Math.round(hours * 100) / 100;
+      }
+      if (annual.used > annual.granted + annual.carried) {
+        return { ok: false, code: 'RECORDS_ANNUAL_USED', msg: '本期已休不能超過本期應給加上期未休' };
+      }
+      delete updates.ANNUAL_LEAVE;
+    }
 
     const lock = LockService.getScriptLock();
     lock.waitLock(20000);
     try {
       const sheet = getLeaveBalanceSheet();
+      ensureAnnualLeaveHeaders_(sheet);
       const values = sheet.getDataRange().getValues();
       let rowNumber = -1;
       for (let i = 1; i < values.length; i++) {
@@ -394,12 +418,15 @@ function handleAdminSetLeaveBalance(params) {
       }
 
       const before = [];
-      if (rowNumber < 0) {
+      const isNew = rowNumber < 0;
+      if (isNew) {
         // 還沒有餘額資料：新增一列，沒給的假別是 0
         const row = [emp.userId, emp.name, hireDate || ''];
         LEAVE_BALANCE_TYPES.forEach(type => row.push(updates[type] !== undefined ? updates[type] : 0));
-        row.push(new Date());
-        sheet.getRange(sheet.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+        row.push(new Date(), '', '', '');
+        rowNumber = sheet.getLastRow() + 1;
+        sheet.getRange(rowNumber, 1, 1, row.length).setValues([row]);
+        applyAnnualLeaveEdit_(sheet, rowNumber, row, annual, before);
       } else {
         const current = values[rowNumber - 1];
         const rowValues = LEAVE_BALANCE_TYPES.map((type, j) => {
@@ -409,12 +436,21 @@ function handleAdminSetLeaveBalance(params) {
           return updates[type];
         });
         sheet.getRange(rowNumber, LEAVE_BALANCE_FIRST_COL, 1, rowValues.length).setValues([rowValues]);
-        if (hireDate) sheet.getRange(rowNumber, 3).setValue(hireDate);
+        const row = current.slice();
+        rowValues.forEach((v, j) => { row[LEAVE_BALANCE_FIRST_COL - 1 + j] = v; });
+        const oldHire = isDateValue_(current[2]) ? current[2].getTime() : null;
+        if (hireDate && hireDate.getTime() !== oldHire) {
+          sheet.getRange(rowNumber, 3).setValue(hireDate);
+          row[2] = hireDate;
+          row[ANNUAL_COL_PERIOD - 1] = '';   // 到職日改了：特休週期重新對一次
+          before.push(`到職日 ${oldHire ? Utilities.formatDate(current[2], Session.getScriptTimeZone(), 'yyyy-MM-dd') : '（空白）'}→${params.hireDate}`);
+        }
         sheet.getRange(rowNumber, LEAVE_BALANCE_UPDATED_COL).setValue(new Date());
+        applyAnnualLeaveEdit_(sheet, rowNumber, row, annual, before);
       }
 
       params.employeeName = emp.name;
-      params.changes = before.length ? before.join('; ') : (rowNumber < 0 ? '新建餘額資料' : '沒有變更');
+      params.changes = before.length ? before.join('; ') : (isNew ? '新建餘額資料' : '沒有變更');
     } finally {
       lock.releaseLock();
     }
@@ -422,6 +458,50 @@ function handleAdminSetLeaveBalance(params) {
   } catch (error) {
     Logger.log(' handleAdminSetLeaveBalance 錯誤: ' + error.message);
     return { ok: false, msg: error.toString() };
+  }
+}
+
+/**
+ * 存假期餘額時順便處理特休：先推進到目前這一期，再套用管理員填的明細
+ * （本期應給、上期未休、本期已休 → 剩餘 = 應給 + 上期未休 − 已休）
+ */
+function applyAnnualLeaveEdit_(sheet, rowNumber, row, annual, changes) {
+  const sync = computeAnnualLeaveSync_(row, new Date());
+  if (!sync) {
+    // 沒有到職日，排不出週期：只記剩餘
+    if (annual) sheet.getRange(rowNumber, 4).setValue(Math.round((annual.granted + annual.carried - annual.used) * 100) / 100);
+    return;
+  }
+  if (annual) {
+    const remaining = Math.round((annual.granted + annual.carried - annual.used) * 100) / 100;
+    if (sync.granted !== annual.granted || sync.carried !== annual.carried || sync.remaining !== remaining) {
+      changes.push(`特休 應給 ${sync.granted}→${annual.granted}、上期未休 ${sync.carried}→${annual.carried}、剩餘 ${sync.remaining}→${remaining}`);
+    }
+    sync.granted = annual.granted;
+    sync.carried = annual.carried;
+    sync.remaining = remaining;
+  } else if (!sync.changed) {
+    return;
+  }
+  writeAnnualLeaveSync_(sheet, rowNumber, row, sync);
+}
+
+// ==================== 請假統計 ====================
+
+/**
+ * API：某個月每位員工各假別請了幾小時（已核准的請假）
+ * 參數：yearMonth（yyyy-MM）
+ */
+function handleAdminLeaveStats(params) {
+  try {
+    const admin = requireRecordsAdmin_(params.token);
+    if (!admin.ok) return admin;
+    const yearMonth = String(params.yearMonth || '');
+    if (!/^\d{4}-\d{2}$/.test(yearMonth)) return { ok: false, code: 'RECORDS_DATE', msg: '請選擇月份' };
+    return Object.assign({ ok: true }, computeLeaveStats_(yearMonth));
+  } catch (error) {
+    Logger.log(' handleAdminLeaveStats 錯誤: ' + error.message);
+    return { ok: false, msg: '統計請假失敗：' + error.message };
   }
 }
 

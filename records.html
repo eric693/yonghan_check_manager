@@ -57,6 +57,12 @@
         .rec-hidden { display: none !important; }
         .rec-leave-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
         .rec-days { font-size: 12px; color: #666; }
+        .rec-annual { border: 1px solid #c7d2fe; background: #f5f7ff; border-radius: 8px; padding: 12px; margin-bottom: 16px; }
+        .rec-annual h3 { margin: 0 0 4px; font-size: 15px; }
+        .rec-annual-result { font-weight: 600; color: #4338ca; align-self: flex-end; padding-bottom: 8px; }
+        .rec-table tfoot td { font-weight: 600; border-top: 2px solid #d1d5db; }
+        html.dark .rec-annual { background: #1e2540; border-color: #4f46e5; }
+        html.dark .rec-annual-result { color: #a5b4fc; }
         .rec-warning { margin-top: 14px; padding: 10px 14px; border-radius: 8px; background: #fef3c7; color: #78350f; font-size: 14px; line-height: 1.5; }
         .rec-error { margin-top: 14px; padding: 10px 14px; border-radius: 8px; background: #fee2e2; color: #991b1b; font-size: 14px; line-height: 1.5; }
         .rec-pager { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
@@ -127,6 +133,7 @@
                 <button type="button" class="rec-tab" data-tab="holidays" data-i18n="HOLIDAY_TAB">國定假日</button>
                 <button type="button" class="rec-tab" data-tab="leave" data-i18n="RECORDS_TAB_LEAVE">假期餘額</button>
                 <button type="button" class="rec-tab" data-tab="leaves" data-i18n="RECORDS_TAB_LEAVES">請假紀錄</button>
+                <button type="button" class="rec-tab" data-tab="leavestats" data-i18n="RECORDS_TAB_LEAVE_STATS">請假統計</button>
                 <button type="button" class="rec-tab" data-tab="overtime" data-i18n="RECORDS_TAB_OVERTIME">加班紀錄</button>
                 <button type="button" class="rec-tab" data-tab="browse" data-i18n="RECORDS_TAB_BROWSE">所有資料表</button>
             </div>
@@ -334,6 +341,17 @@
                             <input type="date" id="lf-hire">
                         </div>
                     </div>
+                    <div class="rec-annual">
+                        <h3 data-i18n="RECORDS_ANNUAL_SECTION">特休假（單位：天）</h3>
+                        <p class="rec-desc" data-i18n="RECORDS_ANNUAL_FORM_DESC">剩餘 = 本期應給 + 上期未休 − 本期已休。到了下一個週年日，系統會自動把剩餘的天數帶到「上期未休」，再加上新一期應給的天數。</p>
+                        <div class="rec-row">
+                            <div class="rec-field"><label for="lf-annual-granted" data-i18n="ANNUAL_GRANTED">本期應給</label><input type="number" id="lf-annual-granted" min="0" max="999" step="0.125"></div>
+                            <div class="rec-field"><label for="lf-annual-carried" data-i18n="ANNUAL_CARRIED">上期未休</label><input type="number" id="lf-annual-carried" min="0" max="999" step="0.125"></div>
+                            <div class="rec-field"><label for="lf-annual-used" data-i18n="ANNUAL_USED">本期已休</label><input type="number" id="lf-annual-used" min="0" max="999" step="0.125"></div>
+                            <div id="lf-annual-result" class="rec-annual-result"></div>
+                        </div>
+                        <p id="lf-annual-period" class="rec-desc"></p>
+                    </div>
                     <div id="leave-inputs" class="rec-leave-grid"></div>
                     <div class="rec-actions">
                         <button type="button" id="lf-save" class="rec-btn rec-btn-primary" data-i18n="RECORDS_SAVE">儲存</button>
@@ -350,7 +368,12 @@
                                 <tr>
                                     <th data-i18n="SHIFT_EMPLOYEE_LABEL">員工</th>
                                     <th data-i18n="RECORDS_HIRE_DATE">到職日</th>
-                                    <th data-i18n="ANNUAL_LEAVE">特休假</th>
+                                    <th data-i18n="RECORDS_TENURE">年資</th>
+                                    <th data-i18n="RECORDS_ANNUAL_PERIOD">特休本期</th>
+                                    <th data-i18n="ANNUAL_GRANTED">本期應給</th>
+                                    <th data-i18n="ANNUAL_CARRIED">上期未休</th>
+                                    <th data-i18n="ANNUAL_USED">本期已休</th>
+                                    <th data-i18n="RECORDS_ANNUAL_REMAINING">特休剩餘</th>
                                     <th data-i18n="COMP_TIME_OFF">加班補休假</th>
                                     <th data-i18n="PERSONAL_LEAVE">事假</th>
                                     <th data-i18n="SICK_LEAVE">未住院病假</th>
@@ -359,6 +382,31 @@
                                 </tr>
                             </thead>
                             <tbody id="leave-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 請假統計 -->
+            <section id="panel-leavestats" class="rec-panel">
+                <div class="rec-card">
+                    <h2 data-i18n="RECORDS_LEAVE_STATS_TITLE">每月請假統計</h2>
+                    <p class="rec-desc" data-i18n="RECORDS_LEAVE_STATS_DESC">只算已核准的請假，單位是小時（8 小時 = 1 天）。跨月的請假會依各月實際的上班時數分開計算。</p>
+                    <div class="rec-row">
+                        <div class="rec-field"><label for="ls-month" data-i18n="RECORDS_MONTH">月份</label><input type="month" id="ls-month"></div>
+                    </div>
+                    <div class="rec-actions">
+                        <button type="button" id="ls-search" class="rec-btn rec-btn-primary" data-i18n="RECORDS_SEARCH">查詢</button>
+                        <button type="button" id="ls-download" class="rec-btn rec-btn-secondary" data-i18n="RECORDS_DOWNLOAD">下載 CSV</button>
+                    </div>
+                </div>
+                <div class="rec-card">
+                    <div id="ls-summary" class="rec-summary"></div>
+                    <div class="rec-scroll">
+                        <table class="rec-table">
+                            <thead id="ls-head"></thead>
+                            <tbody id="ls-body"></tbody>
+                            <tfoot id="ls-foot"></tfoot>
                         </table>
                     </div>
                 </div>

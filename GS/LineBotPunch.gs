@@ -5259,37 +5259,33 @@ function sendLeaveBalance(replyToken, userId, employeeName) {
     Logger.log(' 查詢假期餘額');
     Logger.log('   userId: ' + userId);
     
-    // 取得假期餘額
-    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('假期餘額');
+    // 取得假期餘額（先把過了週年日的特休推進）
+    // 欄位：A 員工ID、B 姓名、C 到職日、D～R 各假別（順序同 LEAVE_BALANCE_TYPES）
+    const values = syncAnnualLeave_(userId).values;
     
-    if (!sheet) {
-      replyMessage(replyToken, `${employeeName}，假期餘額表不存在\n\n請聯繫管理員設定`);
-      return;
-    }
-    
-    const values = sheet.getDataRange().getValues();
-    
-    // 查找員工記錄
     let balance = null;
+    let annual = null;
     
     for (let i = 1; i < values.length; i++) {
-      if (values[i][0] === userId) {
+      if (String(values[i][0]).trim() === String(userId).trim()) {
+        const col = type => Number(values[i][3 + LEAVE_BALANCE_TYPES.indexOf(type)]) || 0;
         balance = {
-          annual: values[i][2] || 0,
-          sick: values[i][3] || 0,
-          personal: values[i][4] || 0,
-          bereavement: values[i][5] || 0,
-          marriage: values[i][6] || 0,
-          maternity: values[i][7] || 0,
-          paternity: values[i][8] || 0,
-          hospitalization: values[i][9] || 0,
-          menstrual: values[i][10] || 0,
-          familyCare: values[i][11] || 0,
-          official: values[i][12] || 0,
-          workInjury: values[i][13] || 0,
-          disaster: values[i][14] || 0,
-          compTimeOff: values[i][15] || 0
+          annual: col('ANNUAL_LEAVE'),
+          sick: col('SICK_LEAVE'),
+          personal: col('PERSONAL_LEAVE'),
+          bereavement: col('BEREAVEMENT_LEAVE'),
+          marriage: col('MARRIAGE_LEAVE'),
+          maternity: col('MATERNITY_LEAVE'),
+          paternity: col('PATERNITY_LEAVE'),
+          hospitalization: col('HOSPITALIZATION_LEAVE'),
+          menstrual: col('MENSTRUAL_LEAVE'),
+          familyCare: col('FAMILY_CARE_LEAVE'),
+          official: col('OFFICIAL_LEAVE'),
+          workInjury: col('WORK_INJURY_LEAVE'),
+          disaster: col('NATURAL_DISASTER_LEAVE'),
+          compTimeOff: col('COMP_TIME_OFF')
         };
+        annual = annualLeaveDetail_(values[i]);
         break;
       }
     }
@@ -5400,6 +5396,14 @@ function sendLeaveBalance(replyToken, userId, employeeName) {
               margin: 'sm',
               spacing: 'sm',
               contents: row2
+            },
+            {
+              type: 'text',
+              text: annualLineText_(annual),
+              size: 'xs',
+              color: '#666666',
+              margin: 'md',
+              wrap: true
             },
             {
               type: 'separator',
@@ -5899,75 +5903,25 @@ function handleLeaveReview(replyToken, userId, employeeName, text) {
   }
 }
 
+/** LINE 假期餘額訊息裡的特休明細，像手寫表一樣：本期期間、應給、上期未休、已休、剩餘（天） */
+function annualLineText_(annual) {
+  if (!annual || !annual.hasHireDate) return '特休：還沒有到職日，請管理員設定';
+  const d = h => Math.round(h / 8 * 1000) / 1000;
+  if (annual.periodIndex === 0) {
+    return `特休：到職未滿半年，${annual.nextGrantDate} 起有 ${d(annual.nextGrantHours)} 天`;
+  }
+  return `特休 ${annual.periodStart}～${annual.periodEnd}\n` +
+    `本期應給 ${d(annual.granted)} 天＋上期未休 ${d(annual.carried)} 天＝${d(annual.total)} 天\n` +
+    `本期已休 ${d(annual.used)} 天，剩餘 ${d(annual.remaining)} 天`;
+}
+
 /**
  *  扣除假期餘額（使用 userId）
+ *  以前這裡自己寫了一份欄位對照，少算了「到職日」那一欄：核准特休會去扣到職日、
+ *  核准病假扣到特休⋯⋯。改成跟網頁審核用同一支 deductLeaveBalance。
  */
 function deductLeaveBalanceByUserId(userId, leaveType, hours) {
-  try {
-    Logger.log(' 扣除假期餘額');
-    Logger.log(`   員工ID: ${userId}`);
-    Logger.log(`   假別: ${leaveType}`);
-    Logger.log(`   小時數: ${hours}`);
-    
-    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('假期餘額');
-    
-    if (!sheet) {
-      return { ok: false, msg: '假期餘額表不存在' };
-    }
-    
-    const values = sheet.getDataRange().getValues();
-    
-    const leaveTypeColumnMap = {
-      'ANNUAL_LEAVE': 3,
-      'SICK_LEAVE': 4,
-      'PERSONAL_LEAVE': 5,
-      'BEREAVEMENT_LEAVE': 6,
-      'MARRIAGE_LEAVE': 7,
-      'MATERNITY_LEAVE': 8,
-      'PATERNITY_LEAVE': 9,
-      'HOSPITALIZATION_LEAVE': 10,
-      'MENSTRUAL_LEAVE': 11,
-      'FAMILY_CARE_LEAVE': 12,
-      'OFFICIAL_LEAVE': 13,
-      'WORK_INJURY_LEAVE': 14,
-      'NATURAL_DISASTER_LEAVE': 15,
-      'COMP_TIME_OFF': 16
-    };
-    
-    const columnIndex = leaveTypeColumnMap[leaveType];
-    
-    if (!columnIndex) {
-      return { ok: false, msg: '無效的假別' };
-    }
-    
-    for (let i = 1; i < values.length; i++) {
-      if (values[i][0] === userId) {
-        const currentBalance = values[i][columnIndex - 1];
-        
-        if (currentBalance < hours) {
-          return {
-            ok: false,
-            msg: `餘額不足（需要 ${hours} 小時，只剩 ${currentBalance} 小時）`
-          };
-        }
-        
-        const newBalance = currentBalance - hours;
-        
-        sheet.getRange(i + 1, columnIndex).setValue(newBalance);
-        sheet.getRange(i + 1, 18).setValue(new Date());
-        
-        Logger.log(' 餘額已更新');
-        
-        return { ok: true, remaining: newBalance };
-      }
-    }
-    
-    return { ok: false, msg: '找不到員工記錄' };
-    
-  } catch (error) {
-    Logger.log(' deductLeaveBalanceByUserId 錯誤: ' + error);
-    return { ok: false, msg: error.message };
-  }
+  return deductLeaveBalance(userId, leaveType, hours);
 }
 
 // ==================== 輔助函數 ====================

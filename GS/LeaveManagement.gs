@@ -385,15 +385,8 @@ function getLeaveBalance(sessionToken) {
     const user = employee.user;
     Logger.log(' 查詢員工: ' + user.userId);
     
-    const sheet = getLeaveBalanceSheet();
-    
-    if (!sheet) {
-      Logger.log(' 工作表不存在，嘗試建立...');
-      initializeEmployeeLeave(sessionToken);
-      return getLeaveBalance(sessionToken);
-    }
-    
-    const values = sheet.getDataRange().getValues();
+    // 先把特休推進到目前這一期（過了週年日就自動加天數）
+    const values = syncAnnualLeave_(user.userId).values;
     Logger.log(' 工作表行數: ' + values.length);
     
     for (let i = 1; i < values.length; i++) {
@@ -431,7 +424,8 @@ function getLeaveBalance(sessionToken) {
         
         return {
           ok: true,
-          balance: balance
+          balance: balance,
+          annual: annualLeaveDetail_(values[i])   // 特休明細：應給、上期未休、已休、期間
         };
       }
     }
@@ -528,9 +522,10 @@ function initializeEmployeeLeave(sessionToken) {
       }
     }
     
-    const hireDate = new Date();
-    const leaveInfo = getCurrentAnnualLeaveInfo(hireDate);
-    const annualLeaveHours = leaveInfo.currentHours;
+    // 到職日用薪資設定或員工名單上的（以前用「第一次打開請假頁的那天」，年資會算錯）
+    const hireDate = hireDateForLeave_(user.userId);
+    const period = annualPeriodIndex_(hireDate, new Date());
+    const annualLeaveHours = annualPeriodHours_(period);
 
     const defaultBalance = [
       user.userId,         // A
@@ -551,9 +546,13 @@ function initializeEmployeeLeave(sessionToken) {
       0,                   // P: 天然災害停班
       0,                   // Q: 加班補休假
       0,                   // R: 曠工
-      new Date()           // S: 更新時間
+      new Date(),          // S: 更新時間
+      annualPeriodStart_(hireDate, period),  // T: 特休本期起日
+      annualLeaveHours,    // U: 特休本期應給
+      0                    // V: 特休上期未休
     ];
     
+    ensureAnnualLeaveHeaders_(sheet);
     sheet.appendRow(defaultBalance);
     
     Logger.log(' 已為員工 ' + user.name + ' 初始化假期餘額（小時制）');
@@ -835,8 +834,10 @@ function deductLeaveBalance(userId, leaveType, hours) {
     Logger.log(`   小時數: ${hours}`);
     Logger.log('');
     
-    const sheet = getLeaveBalanceSheet();
-    const values = sheet.getDataRange().getValues();
+    // 特休：先推進到目前這一期，週年日後核准的假才扣得到新給的天數
+    const synced = syncAnnualLeave_(userId);
+    const sheet = synced.sheet;
+    const values = synced.values;
     
     const leaveTypeColumnMap = {
       'ANNUAL_LEAVE': 4,
@@ -871,7 +872,8 @@ function deductLeaveBalance(userId, leaveType, hours) {
         Logger.log(` 找到員工記錄（第 ${i + 1} 行）`);
         Logger.log(`   姓名: ${values[i][1]}`);
         
-        const currentBalance = values[i][columnIndex - 1];
+        const currentBalance = Number(values[i][columnIndex - 1]) || 0;
+        hours = Number(hours) || 0;
         
         Logger.log(`   目前餘額: ${currentBalance} 小時`);
         
@@ -883,7 +885,7 @@ function deductLeaveBalance(userId, leaveType, hours) {
           };
         }
         
-        const newBalance = currentBalance - hours;
+        const newBalance = round2_(currentBalance - hours);
         
         Logger.log(`   扣除 ${hours} 小時後: ${newBalance} 小時`);
         
@@ -1227,95 +1229,292 @@ function getCurrentAnnualLeaveInfo(hireDate, baseDate) {
   };
 }
 
-function updateAllEmployeesAnnualLeave() {
-  Logger.log('═══════════════════════════════════════');
-  Logger.log(' 開始批次更新特休餘額');
-  Logger.log('═══════════════════════════════════════');
 
-  const balanceSheet = getLeaveBalanceSheet();
-  const balanceValues = balanceSheet.getDataRange().getValues();
-  const today = new Date();
-  const todayStr = Utilities.formatDate(today, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+// ==================== 特休：週期、明細與自動結轉 ====================
+//
+// 假期餘額表的 D 欄是「特休剩餘時數」，請假核准時從這裡扣、取消時退回。
+// 另外記三欄明細，畫面才能像手寫的表一樣顯示「應給／上期未休／已休」：
+//   T 特休本期起日、U 本期應給（小時）、V 上期未休（小時）
+//   合計 = U + V；本期已休 = 合計 − D
+//
+// 週期（第 k 期）：
+//   第 0 期：到職日 ～ 滿半年前一天，0 天
+//   第 1 期：滿半年 ～ 滿一年前一天，3 天
+//   第 k 期（k ≥ 2）：滿 k−1 年的週年日開始，天數依 calculateAnnualLeave(k−1)
+//
+// 到了新的一期：上期未休 = 原本的剩餘（沒休完的一直累積下去），本期應給 = 新的天數，
+// 剩餘 = 上期未休 + 本期應給。看餘額、扣假、每天的排程都會先檢查一次，所以不會漏。
 
-  const todayMonth = today.getMonth();
-  const todayDate = today.getDate();
+const ANNUAL_COL_PERIOD = 20;   // T
+const ANNUAL_COL_GRANTED = 21;  // U
+const ANNUAL_COL_CARRIED = 22;  // V
+const ANNUAL_DETAIL_HEADERS = ['特休本期起日', '特休本期應給(小時)', '特休上期未休(小時)'];
 
-  let updateCount = 0;
+function round2_(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
 
-  for (let i = 1; i < balanceValues.length; i++) {
-    const userId = balanceValues[i][0];
-    const employeeName = balanceValues[i][1];
-    const hireDate = balanceValues[i][2];
+/** 只留日期（去掉時分秒）；不是日期就回傳 null */
+function annualDateOnly_(value) {
+  if (!value) return null;
+  const d = value instanceof Date ? value : new Date(value);
+  if (isNaN(d.getTime())) return null;
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
 
-    if (!hireDate) {
-      Logger.log(` ${employeeName} 沒有到職日，跳過`);
-      continue;
-    }
+/** 加幾個月；到職日是 31 號、目標月沒有 31 號時取月底（不會跑到下個月） */
+function annualAddMonths_(date, months) {
+  const y = date.getFullYear();
+  const m = date.getMonth() + months;
+  const lastDay = new Date(y, m + 1, 0).getDate();
+  return new Date(y, m, Math.min(date.getDate(), lastDay));
+}
 
-    const hire = new Date(hireDate);
-    const yearsOfService = calculateYearsOfService(hire, today);
-    const currentAnnualLeave = parseFloat(balanceValues[i][3]) || 0;
+/** 第 k 期的開始日 */
+function annualPeriodStart_(hire, k) {
+  if (k <= 0) return annualDateOnly_(hire);
+  if (k === 1) return annualAddMonths_(hire, 6);
+  return annualAddMonths_(hire, 12 * (k - 1));
+}
 
-    // ⭐ 補漏機制：特休是 0 但年資已超過 6 個月
-    if (currentAnnualLeave === 0 && yearsOfService >= 0.5) {
-      const leaveInfo = getCurrentAnnualLeaveInfo(hire, today);
-      const correctHours = leaveInfo.currentHours;
+/** 第 k 期的結束日（下一期開始的前一天） */
+function annualPeriodEnd_(hire, k) {
+  const next = annualPeriodStart_(hire, k + 1);
+  return new Date(next.getFullYear(), next.getMonth(), next.getDate() - 1);
+}
 
-      if (correctHours > 0) {
-        balanceSheet.getRange(i + 1, 4).setValue(correctHours);
-        balanceSheet.getRange(i + 1, 19).setValue(new Date());
-        Logger.log(` 補漏 ${employeeName}: 0 → ${correctHours} 小時`);
-        updateCount++;
-        continue; // 補漏完就跳到下一個員工
-      }
-    }
+/** 第 k 期應給的特休（小時） */
+function annualPeriodHours_(k) {
+  if (k <= 0) return 0;
+  if (k === 1) return 3 * 8;
+  return calculateAnnualLeave(k - 1);
+}
 
-    // ⭐ 今天已更新過則跳過（防止每小時重複觸發）
-    const lastUpdateDate = balanceValues[i][18];
-    if (lastUpdateDate) {
-      const lastUpdateStr = Utilities.formatDate(
-        new Date(lastUpdateDate),
-        Session.getScriptTimeZone(),
-        'yyyy-MM-dd'
-      );
-      if (lastUpdateStr === todayStr) {
-        Logger.log(`⏭ ${employeeName}: 今天已更新過，跳過`);
-        continue;
-      }
-    }
+/** 某天落在第幾期 */
+function annualPeriodIndex_(hire, date) {
+  const day = annualDateOnly_(date);
+  let k = 0;
+  while (k < 200 && annualPeriodStart_(hire, k + 1) <= day) k++;
+  return k;
+}
 
-    // 判斷今天是否為週年日或半年日
-    const halfYearDate = new Date(hire);
-    halfYearDate.setMonth(halfYearDate.getMonth() + 6);
+/** 表上記的本期起日是第幾期；沒記、或到職日改過對不上，回傳 -1 */
+function annualStoredIndex_(hire, stored) {
+  const day = annualDateOnly_(stored);
+  if (!day) return -1;
+  const k = annualPeriodIndex_(hire, day);
+  return annualPeriodStart_(hire, k).getTime() === day.getTime() ? k : -1;
+}
 
-    const isAnniversary = (todayMonth === hire.getMonth() && todayDate === hire.getDate());
-    const isHalfYear = (todayMonth === halfYearDate.getMonth() && todayDate === halfYearDate.getDate());
-    const isHalfYearTrigger = isHalfYear && yearsOfService < 1;
-    const isAnniversaryTrigger = isAnniversary && yearsOfService >= 1;
+/** 舊的試算表沒有明細欄：補上標題 */
+function ensureAnnualLeaveHeaders_(sheet) {
+  const lastNeeded = ANNUAL_COL_PERIOD + ANNUAL_DETAIL_HEADERS.length - 1;
+  if (sheet.getMaxColumns() < lastNeeded) {
+    sheet.insertColumnsAfter(sheet.getMaxColumns(), lastNeeded - sheet.getMaxColumns());
+  }
+  const header = sheet.getRange(1, ANNUAL_COL_PERIOD, 1, ANNUAL_DETAIL_HEADERS.length).getValues()[0];
+  if (header.every((v, i) => String(v).trim() === ANNUAL_DETAIL_HEADERS[i])) return;
+  sheet.getRange(1, ANNUAL_COL_PERIOD, 1, ANNUAL_DETAIL_HEADERS.length)
+    .setValues([ANNUAL_DETAIL_HEADERS])
+    .setBackground('#4A90E2').setFontColor('#FFFFFF').setFontWeight('bold').setHorizontalAlignment('center');
+}
 
-    if (!isHalfYearTrigger && !isAnniversaryTrigger) {
-      Logger.log(` ${employeeName}: 今天非觸發日，跳過`);
-      continue;
-    }
+/**
+ * 依今天把一列的特休推進到目前這一期（純計算，不寫表）
+ * @param {Array} row 假期餘額表的一列（0-based，至少 22 欄；不足的當空白）
+ * @returns {{changed: boolean, remaining: number, granted: number, carried: number, periodStart: Date}|null}
+ *          沒有到職日回傳 null
+ */
+function computeAnnualLeaveSync_(row, today) {
+  const hire = annualDateOnly_(row[2]);
+  if (!hire) return null;
 
-    const leaveInfo = getCurrentAnnualLeaveInfo(hire, today);
-    const newAnnualHours = leaveInfo.currentHours;
+  const current = annualPeriodIndex_(hire, today || new Date());
+  let k = annualStoredIndex_(hire, row[ANNUAL_COL_PERIOD - 1]);
+  let remaining = round2_(row[3]);
+  let granted = round2_(row[ANNUAL_COL_GRANTED - 1]);
+  let carried = round2_(row[ANNUAL_COL_CARRIED - 1]);
+  let changed = false;
 
-    Logger.log(` ${employeeName} 週年更新: ${newAnnualHours} 小時`);
-
-    if (isHalfYearTrigger) {
-      balanceSheet.getRange(i + 1, 4).setValue(24);
-      Logger.log(`    滿半年，設定 24 小時`);
-    } else {
-      const oldRemaining = balanceValues[i][3];
-      balanceSheet.getRange(i + 1, 4).setValue(oldRemaining + newAnnualHours);
-      Logger.log(`    週年日，累加後共 ${oldRemaining + newAnnualHours} 小時`);
-    }
-
-    balanceSheet.getRange(i + 1, 19).setValue(new Date());
-    updateCount++;
+  if (k < 0) {
+    // 第一次記明細（舊資料或到職日改過）：假設本期的天數已經給過了，多出來的就是上期留下的
+    granted = annualPeriodHours_(current);
+    carried = Math.max(0, round2_(remaining - granted));
+    k = current;
+    changed = true;
+  }
+  while (k < current) {
+    k++;
+    carried = remaining;                       // 沒休完的一直累積
+    granted = annualPeriodHours_(k);
+    remaining = round2_(carried + granted);
+    changed = true;
   }
 
-  Logger.log(`\n 完成，共更新 ${updateCount} 筆`);
-  return { ok: true, updateCount: updateCount };
+  return { changed, remaining, granted, carried, periodStart: annualPeriodStart_(hire, k) };
+}
+
+/** 給畫面用的特休明細（天數、期間都整理好） */
+function annualLeaveDetail_(row, today) {
+  const tz = Session.getScriptTimeZone();
+  const hire = annualDateOnly_(row[2]);
+  if (!hire) return { hasHireDate: false, remaining: round2_(row[3]) };
+
+  const now = today || new Date();
+  const k = annualPeriodIndex_(hire, now);
+  const remaining = round2_(row[3]);
+  const granted = round2_(row[ANNUAL_COL_GRANTED - 1]);
+  const carried = round2_(row[ANNUAL_COL_CARRIED - 1]);
+  const total = round2_(granted + carried);
+  const fmt = d => Utilities.formatDate(d, tz, 'yyyy-MM-dd');
+
+  return {
+    hasHireDate: true,
+    hireDate: fmt(hire),
+    yearsOfService: Math.floor(calculateYearsOfService(hire, now) * 10) / 10,
+    periodIndex: k,
+    periodStart: fmt(annualPeriodStart_(hire, k)),
+    periodEnd: fmt(annualPeriodEnd_(hire, k)),
+    nextGrantDate: fmt(annualPeriodStart_(hire, k + 1)),
+    nextGrantHours: annualPeriodHours_(k + 1),
+    granted: granted,
+    carried: carried,
+    total: total,
+    used: Math.max(0, round2_(total - remaining)),
+    remaining: remaining
+  };
+}
+
+/** 把 computeAnnualLeaveSync_ 的結果寫回第 rowNumber 列，並更新 row 陣列 */
+function writeAnnualLeaveSync_(sheet, rowNumber, row, sync) {
+  sheet.getRange(rowNumber, 4).setValue(sync.remaining);
+  sheet.getRange(rowNumber, ANNUAL_COL_PERIOD, 1, 3).setValues([[sync.periodStart, sync.granted, sync.carried]]);
+  sheet.getRange(rowNumber, 19).setValue(new Date());
+  while (row.length < ANNUAL_COL_CARRIED) row.push('');
+  row[3] = sync.remaining;
+  row[ANNUAL_COL_PERIOD - 1] = sync.periodStart;
+  row[ANNUAL_COL_GRANTED - 1] = sync.granted;
+  row[ANNUAL_COL_CARRIED - 1] = sync.carried;
+}
+
+/**
+ * 推進所有員工（或一位）的特休到目前這一期
+ * @param {string} [onlyUserId] 只處理這位
+ * @returns {{sheet, values: Array[], updated: number}} values 是更新後的整張表
+ */
+function syncAnnualLeave_(onlyUserId) {
+  const sheet = getLeaveBalanceSheet();
+  const lock = LockService.getScriptLock();
+  const locked = lock.tryLock(20000);
+  try {
+    if (locked) ensureAnnualLeaveHeaders_(sheet);
+    const values = sheet.getDataRange().getValues();
+    let updated = 0;
+    if (!locked) return { sheet, values, updated };   // 別人正在改，這次先不推進，下次再說
+
+    const today = new Date();
+    for (let i = 1; i < values.length; i++) {
+      const uid = String(values[i][0] || '').trim();
+      if (!uid || (onlyUserId && uid !== String(onlyUserId).trim())) continue;
+      const sync = computeAnnualLeaveSync_(values[i], today);
+      if (!sync || !sync.changed) continue;
+      writeAnnualLeaveSync_(sheet, i + 1, values[i], sync);
+      updated++;
+      Logger.log(` 特休推進 ${values[i][1]}: 應給 ${sync.granted}、上期未休 ${sync.carried}、剩餘 ${sync.remaining} 小時`);
+    }
+    return { sheet, values, updated };
+  } finally {
+    if (locked) lock.releaseLock();
+  }
+}
+
+/** 每天排程執行（installAnnualLeaveTrigger 安裝）；看餘額時也會推進，這只是保險 */
+function updateAllEmployeesAnnualLeave() {
+  const result = syncAnnualLeave_();
+  Logger.log(` 特休推進完成，共更新 ${result.updated} 位`);
+  return { ok: true, updateCount: result.updated };
+}
+
+/** 在 Apps Script 編輯器執行一次：每天凌晨 2 點推進特休（重複執行不會裝兩個） */
+function installAnnualLeaveTrigger() {
+  const exists = ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'updateAllEmployeesAnnualLeave');
+  if (!exists) {
+    ScriptApp.newTrigger('updateAllEmployeesAnnualLeave').timeBased().everyDays(1).atHour(2).create();
+  }
+  Logger.log(exists ? '特休每日排程已經裝過了' : '已安裝特休每日排程（每天 2:00）');
+  return updateAllEmployeesAnnualLeave();
+}
+
+/** 員工的到職日：薪資設定 → 員工名單 → 帳號建立時間；都沒有就是今天 */
+function hireDateForLeave_(userId) {
+  try {
+    let config = null;
+    if (typeof getEmployeeSalaryTW === 'function') {
+      const res = getEmployeeSalaryTW(userId);
+      if (res && res.success) config = res.data;
+    }
+    const hire = getEmployeeHireDate_(userId, config);
+    if (hire && hire.date) return annualDateOnly_(hire.date);
+  } catch (e) {
+    Logger.log(' 讀取到職日失敗: ' + e.message);
+  }
+  return annualDateOnly_(new Date());
+}
+
+// ==================== 每月請假統計 ====================
+
+/**
+ * 某個月每位員工各假別請了幾小時（只算已核准）
+ * 整筆都在這個月裡：用申請時算好的時數（就是扣餘額的時數）；
+ * 跨月的：只算落在這個月的那段，依上班時段重新計算。
+ */
+function computeLeaveStats_(yearMonth) {
+  const [y, m] = yearMonth.split('-').map(Number);
+  const monthStart = new Date(y, m - 1, 1);
+  const monthEnd = new Date(y, m, 1);
+  const nameMap = getEmployeeNameMap_();
+  const values = getLeaveRecordsSheet().getDataRange().getValues();
+
+  const byEmployee = {};
+  const totals = {};
+  const typesSeen = new Set();
+  let total = 0;
+
+  for (let i = 1; i < values.length; i++) {
+    const row = values[i];
+    if (String(row[10] || '').trim().toUpperCase() !== 'APPROVED') continue;
+    const start = row[5] instanceof Date ? row[5] : new Date(row[5]);
+    const end = row[6] instanceof Date ? row[6] : new Date(row[6]);
+    if (isNaN(start.getTime()) || isNaN(end.getTime())) continue;
+    if (end <= monthStart || start >= monthEnd) continue;
+
+    let hours;
+    if (start >= monthStart && end <= monthEnd) {
+      hours = Number(row[7]) || 0;
+    } else {
+      const from = start < monthStart ? monthStart : start;
+      const to = end > monthEnd ? monthEnd : end;
+      hours = calculateWorkHoursAndDays_Unlimited(from, to).workHours;
+    }
+    hours = round2_(hours);
+    if (hours <= 0) continue;
+
+    const uid = String(row[1] || '').trim();
+    const type = String(row[4] || '').trim();
+    if (!byEmployee[uid]) {
+      byEmployee[uid] = { userId: uid, name: nameMap[uid] || String(row[2] || uid), hours: {}, total: 0, count: 0 };
+    }
+    const emp = byEmployee[uid];
+    emp.hours[type] = round2_((emp.hours[type] || 0) + hours);
+    emp.total = round2_(emp.total + hours);
+    emp.count++;
+    totals[type] = round2_((totals[type] || 0) + hours);
+    total = round2_(total + hours);
+    typesSeen.add(type);
+  }
+
+  const order = typeof LEAVE_BALANCE_TYPES !== 'undefined' ? LEAVE_BALANCE_TYPES : [];
+  const types = order.filter(t => typesSeen.has(t)).concat([...typesSeen].filter(t => order.indexOf(t) === -1));
+  const employees = Object.keys(byEmployee).map(k => byEmployee[k]).sort((a, b) => a.name.localeCompare(b.name));
+  return { yearMonth, types, employees, totals, total };
 }

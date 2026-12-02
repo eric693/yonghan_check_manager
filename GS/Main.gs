@@ -18,6 +18,7 @@ const ROUTE_ACCESS = {
   adminGetLeaveBalances: 'admin',
   adminSetLeaveBalance: 'admin',
   adminListLeaves: 'admin',
+  adminLeaveStats: 'admin',
   adminCancelLeave: 'admin',
   adminListOvertime: 'admin',
   adminUpdateOvertime: 'admin',
@@ -85,12 +86,14 @@ const DEPLOY_CHECKS = [
                          typeof handleGetLoginUrl === 'function' && handleGetLoginUrl.length >= 1 &&
                          String(handleLinePunchWithToken).indexOf('checkPunchSequence_') !== -1 &&
                          typeof handleGetTodayPunchStatus === 'function' && typeof hidePunchTimesInDetails_ === 'function'],
-  ['LeaveManagement.gs', () => typeof submitLeaveRequest === 'function'],
+  ['LeaveManagement.gs', () => typeof submitLeaveRequest === 'function' && typeof syncAnnualLeave_ === 'function' &&
+                               typeof computeLeaveStats_ === 'function'],
   ['LineApi.gs', () => typeof getLineUserInfo_ === 'function'],
   ['LineBotPunch.gs', () => typeof executePunch === 'function' && typeof sweepLinePunchTokens_ === 'function' &&
                              String(determinePunchType).indexOf('nextPunchType_') !== -1 &&
                              String(sendTodayPunchRecords).indexOf('canSeePunchTimes_') !== -1 &&
-                             String(sendLinePunchLink).indexOf('openExternalBrowser') !== -1],
+                             String(sendLinePunchLink).indexOf('openExternalBrowser') !== -1 &&
+                             String(deductLeaveBalanceByUserId).indexOf('deductLeaveBalance(') !== -1],
   ['LineNotification.gs', () => typeof sendLineNotification_ === 'function' &&
                                  String(sendLineNotification_).indexOf('isLineUserId_') !== -1],
   ['LoginLinks.gs', () => typeof handleRedeemLoginLink === 'function' && typeof createSessionForUser_ === 'function' &&
@@ -104,7 +107,7 @@ const DEPLOY_CHECKS = [
   ['QrPunch.gs', () => typeof qrPunch === 'function' && String(qrPunch).indexOf('checkPunchSequence_') !== -1],
   ['RecordsAdmin.gs', () => typeof handleAdminUpdatePunch === 'function' && typeof handleAdminUpdateSheetRow === 'function' &&
                            typeof handleAdminMonthlyHours === 'function' && typeof handleDeleteSalaryRecord === 'function' &&
-                           typeof handleGetGridPunches === 'function'],
+                           typeof handleGetGridPunches === 'function' && typeof handleAdminLeaveStats === 'function'],
   ['SalaryManagement.gs', () => typeof calculateMonthlySalary === 'function' && calculateMonthlySalary.length >= 3 &&
                                String(calculateHourlySalary).indexOf('computeShiftPayForMonth_') !== -1 &&
                                String(calculateMonthlySalaryInternal).indexOf('computeLateEarlyMinutes_') !== -1],
@@ -360,6 +363,8 @@ function doGet(e) {
         return respond1(handleAdminSetLeaveBalance(e.parameter));
       case "adminListLeaves":
         return respond1(handleAdminListLeaves(e.parameter));
+      case "adminLeaveStats":
+        return respond1(handleAdminLeaveStats(e.parameter));
       case "adminCancelLeave":
         return respond1(handleAdminCancelLeave(e.parameter));
       case "adminListOvertime":

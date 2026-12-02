@@ -57,6 +57,14 @@ function fmtHours(hours) {
     return t('RECORDS_HOURS_DAYS', { hours: h, days: Math.round(h / 8 * 100) / 100 });
 }
 
+/** 小時 → 天（特休跟手寫的表一樣用天，1 小時 = 0.125 天，留三位小數） */
+function hoursToDays(hours) {
+    return Math.round((Number(hours) || 0) / 8 * 1000) / 1000;
+}
+function fmtDays(hours) {
+    return t('LEAVE_DAYS_VALUE', { days: hoursToDays(hours) });
+}
+
 // ==================== 初始化 ====================
 
 let recordsStarted = false;
@@ -101,6 +109,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('lf-save').addEventListener('click', saveLeave);
     document.getElementById('lf-cancel').addEventListener('click', closeLeaveForm);
     document.getElementById('lv-search').addEventListener('click', loadLeaves);
+    document.getElementById('ls-month').value = today.slice(0, 7);
+    document.getElementById('ls-search').addEventListener('click', loadLeaveStats);
+    document.getElementById('ls-download').addEventListener('click', downloadLeaveStatsCsv);
+    ['lf-annual-granted', 'lf-annual-carried', 'lf-annual-used'].forEach(id =>
+        document.getElementById(id).addEventListener('input', refreshAnnualResult));
     document.getElementById('ot-search').addEventListener('click', loadOvertime);
     document.getElementById('otf-save').addEventListener('click', saveOvertime);
     document.getElementById('otf-cancel').addEventListener('click', closeOvertimeForm);
@@ -134,6 +147,7 @@ function switchRecordsTab(name) {
     if (name === 'holidays') loadHolidayEditor();
     if (name === 'leave') loadLeaveBalances();
     if (name === 'leaves') loadLeaves();
+    if (name === 'leavestats') loadLeaveStats();
     if (name === 'overtime') loadOvertime();
     if (name === 'browse') loadSheetList();
 }
@@ -431,7 +445,7 @@ async function deletePunch(rec, button) {
 
 async function loadLeaveBalances() {
     const body = document.getElementById('leave-body');
-    body.innerHTML = `<tr><td colspan="8" class="rec-empty">${escapeHtml(t('LOADING'))}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="13" class="rec-empty">${escapeHtml(t('LOADING'))}</td></tr>`;
     try {
         const data = await apiRequestJson('adminGetLeaveBalances', ADMIN_READ);
         if (!data.ok) {
@@ -451,17 +465,26 @@ async function loadLeaveBalances() {
 function renderLeaveBalances() {
     const body = document.getElementById('leave-body');
     if (!leaveEmployees.length) {
-        body.innerHTML = `<tr><td colspan="8" class="rec-empty">${escapeHtml(t('SHIFT_NO_EMPLOYEE_DATA'))}</td></tr>`;
+        body.innerHTML = `<tr><td colspan="13" class="rec-empty">${escapeHtml(t('SHIFT_NO_EMPLOYEE_DATA'))}</td></tr>`;
         return;
     }
     body.innerHTML = '';
     leaveEmployees.forEach((emp, index) => {
         const tr = document.createElement('tr');
         const b = emp.balances || {};
+        const a = emp.annual || {};
+        const annualCells = a.hasHireDate
+            ? `<td class="num">${escapeHtml(t('RECORDS_TENURE_YEARS', { years: a.yearsOfService }))}</td>
+               <td>${escapeHtml(a.periodIndex === 0 ? t('ANNUAL_NOT_YET_SHORT', { date: a.nextGrantDate }) : `${a.periodStart} ～ ${a.periodEnd}`)}</td>
+               <td class="num">${escapeHtml(fmtDays(a.granted))}</td>
+               <td class="num">${escapeHtml(fmtDays(a.carried))}</td>
+               <td class="num">${escapeHtml(fmtDays(a.used))}</td>`
+            : `<td></td><td><span class="rec-badge rec-badge-warn">${escapeHtml(t('ANNUAL_NO_HIRE_SHORT'))}</span></td><td></td><td></td><td></td>`;
         tr.innerHTML = `
             <td>${escapeHtml(emp.name)}${emp.exists ? '' : ` <span class="rec-badge rec-badge-warn">${escapeHtml(t('RECORDS_LEAVE_NOT_SET'))}</span>`}</td>
             <td>${escapeHtml(emp.hireDate || '')}</td>
-            <td class="num">${escapeHtml(fmtHours(b.ANNUAL_LEAVE))}</td>
+            ${annualCells}
+            <td class="num"><strong>${escapeHtml(fmtDays(b.ANNUAL_LEAVE))}</strong></td>
             <td class="num">${escapeHtml(fmtHours(b.COMP_TIME_OFF))}</td>
             <td class="num">${escapeHtml(fmtHours(b.PERSONAL_LEAVE))}</td>
             <td class="num">${escapeHtml(fmtHours(b.SICK_LEAVE))}</td>
@@ -478,9 +501,22 @@ function openLeaveForm(emp) {
     editingLeave = emp;
     document.getElementById('leave-form-title').textContent = t('RECORDS_LEAVE_EDIT_TITLE', { name: emp.name });
     document.getElementById('lf-hire').value = emp.hireDate && /^\d{4}-\d{2}-\d{2}$/.test(emp.hireDate) ? emp.hireDate : '';
+    // 特休：用天數填應給／上期未休／已休，剩餘自動算
+    const a = emp.annual || {};
+    const annualStart = a.hasHireDate
+        ? { granted: a.granted, carried: a.carried, used: a.used }
+        : { granted: (emp.balances || {}).ANNUAL_LEAVE || 0, carried: 0, used: 0 };
+    document.getElementById('lf-annual-granted').value = hoursToDays(annualStart.granted);
+    document.getElementById('lf-annual-carried').value = hoursToDays(annualStart.carried);
+    document.getElementById('lf-annual-used').value = hoursToDays(annualStart.used);
+    document.getElementById('lf-annual-period').textContent = !a.hasHireDate ? t('ANNUAL_NO_HIRE')
+        : a.periodIndex === 0 ? t('ANNUAL_NOT_YET', { date: a.nextGrantDate, days: hoursToDays(a.nextGrantHours) })
+        : t('ANNUAL_PERIOD_NEXT', { start: a.periodStart, end: a.periodEnd, date: a.nextGrantDate, days: hoursToDays(a.nextGrantHours) });
+    refreshAnnualResult();
+
     const box = document.getElementById('leave-inputs');
     box.innerHTML = '';
-    LEAVE_TYPES.forEach(type => {
+    LEAVE_TYPES.filter(type => type !== 'ANNUAL_LEAVE').forEach(type => {
         const field = document.createElement('div');
         field.className = 'rec-field';
         const id = 'lf-' + type;
@@ -501,6 +537,26 @@ function openLeaveForm(emp) {
     form.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
 }
 
+function annualFormDays() {
+    const read = id => {
+        const el = document.getElementById(id);
+        const v = Number(el.value);
+        return el.value === '' || !isFinite(v) || v < 0 || v > 999 ? null : v;
+    };
+    return { granted: read('lf-annual-granted'), carried: read('lf-annual-carried'), used: read('lf-annual-used') };
+}
+
+function refreshAnnualResult() {
+    const d = annualFormDays();
+    const el = document.getElementById('lf-annual-result');
+    if (d.granted === null || d.carried === null || d.used === null) { el.textContent = ''; return; }
+    const total = d.granted + d.carried;
+    el.textContent = t('RECORDS_ANNUAL_RESULT', {
+        total: Math.round(total * 1000) / 1000,
+        remaining: Math.round((total - d.used) * 1000) / 1000
+    });
+}
+
 function closeLeaveForm() {
     editingLeave = null;
     document.getElementById('leave-form').classList.add('rec-hidden');
@@ -518,7 +574,18 @@ async function saveLeave() {
         }
         balances[input.dataset.type] = value;
     }
-    const params = new URLSearchParams({ employeeId: editingLeave.userId, balances: JSON.stringify(balances) });
+    const days = annualFormDays();
+    if (days.granted === null || days.carried === null || days.used === null) {
+        recMessage(t('RECORDS_HOURS_INVALID'), 'error');
+        return;
+    }
+    if (days.used > days.granted + days.carried) {
+        recMessage(t('RECORDS_ANNUAL_USED_TOO_MUCH'), 'error');
+        document.getElementById('lf-annual-used').focus();
+        return;
+    }
+    const annual = { granted: days.granted * 8, carried: days.carried * 8, used: days.used * 8 };
+    const params = new URLSearchParams({ employeeId: editingLeave.userId, balances: JSON.stringify(balances), annual: JSON.stringify(annual) });
     const hire = document.getElementById('lf-hire').value;
     if (hire) params.set('hireDate', hire);
 
@@ -537,6 +604,88 @@ async function saveLeave() {
             recMessage(t('RECORDS_SAVE_FAILED'), 'error');
         }
     });
+}
+
+// ==================== 請假統計 ====================
+
+let leaveStats = null;
+
+async function loadLeaveStats() {
+    const month = document.getElementById('ls-month').value;
+    const body = document.getElementById('ls-body');
+    document.getElementById('ls-head').innerHTML = '';
+    document.getElementById('ls-foot').innerHTML = '';
+    document.getElementById('ls-summary').textContent = '';
+    if (!/^\d{4}-\d{2}$/.test(month)) {
+        recMessage(t('RECORDS_PICK_MONTH'), 'error');
+        return;
+    }
+    body.innerHTML = `<tr><td class="rec-empty">${escapeHtml(t('LOADING'))}</td></tr>`;
+    try {
+        const data = await apiRequestJson(`adminLeaveStats&yearMonth=${encodeURIComponent(month)}`, ADMIN_READ);
+        if (!data.ok) {
+            body.innerHTML = '';
+            recMessage(data.msg || t('RECORDS_LOAD_FAILED'), 'error');
+            return;
+        }
+        leaveStats = data;
+        renderLeaveStats();
+    } catch (error) {
+        console.error('載入請假統計失敗:', error);
+        body.innerHTML = '';
+        recMessage(loadFailedText(error), 'error');
+    }
+}
+
+function renderLeaveStats() {
+    const data = leaveStats;
+    const head = document.getElementById('ls-head');
+    const body = document.getElementById('ls-body');
+    const foot = document.getElementById('ls-foot');
+    if (!data.employees.length) {
+        head.innerHTML = '';
+        foot.innerHTML = '';
+        body.innerHTML = `<tr><td class="rec-empty">${escapeHtml(t('RECORDS_LEAVE_STATS_EMPTY'))}</td></tr>`;
+        document.getElementById('ls-summary').textContent = '';
+        return;
+    }
+    head.innerHTML = `<tr><th>${escapeHtml(t('SHIFT_EMPLOYEE_LABEL'))}</th><th>${escapeHtml(t('RECORDS_LEAVE_STATS_COUNT'))}</th>` +
+        data.types.map(type => `<th>${escapeHtml(t(type))}</th>`).join('') +
+        `<th>${escapeHtml(t('RECORDS_LEAVE_STATS_TOTAL'))}</th></tr>`;
+    const cell = h => `<td class="num">${h ? escapeHtml(fmtHours(h)) : ''}</td>`;
+    body.innerHTML = data.employees.map(emp =>
+        `<tr><td>${escapeHtml(emp.name)}</td><td class="num">${emp.count}</td>` +
+        data.types.map(type => cell(emp.hours[type])).join('') +
+        `<td class="num"><strong>${escapeHtml(fmtHours(emp.total))}</strong></td></tr>`).join('');
+    const count = data.employees.reduce((sum, emp) => sum + emp.count, 0);
+    foot.innerHTML = `<tr><td>${escapeHtml(t('RECORDS_LEAVE_STATS_TOTAL'))}</td><td class="num">${count}</td>` +
+        data.types.map(type => cell(data.totals[type])).join('') +
+        `<td class="num">${escapeHtml(fmtHours(data.total))}</td></tr>`;
+    document.getElementById('ls-summary').textContent = t('RECORDS_LEAVE_STATS_SUMMARY', {
+        month: data.yearMonth, people: data.employees.length, count: count, hours: fmtHours(data.total)
+    });
+}
+
+function downloadLeaveStatsCsv() {
+    if (!leaveStats || !leaveStats.employees.length) {
+        recMessage(t('RECORDS_NO_DATA'), 'error');
+        return;
+    }
+    const data = leaveStats;
+    const cell = v => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const num = h => h ? Math.round(h * 100) / 100 : '';
+    const lines = [[t('SHIFT_EMPLOYEE_LABEL'), t('RECORDS_LEAVE_STATS_COUNT'), ...data.types.map(type => t(type) + t('RECORDS_HOURS_UNIT')), t('RECORDS_LEAVE_STATS_TOTAL') + t('RECORDS_HOURS_UNIT')].map(cell).join(',')];
+    data.employees.forEach(emp => lines.push([emp.name, emp.count, ...data.types.map(type => num(emp.hours[type])), num(emp.total)].map(cell).join(',')));
+    const count = data.employees.reduce((sum, emp) => sum + emp.count, 0);
+    lines.push([t('RECORDS_LEAVE_STATS_TOTAL'), count, ...data.types.map(type => num(data.totals[type])), num(data.total)].map(cell).join(','));
+    const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `請假統計_${data.yearMonth}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 // ==================== 請假紀錄 ====================

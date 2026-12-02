@@ -484,7 +484,7 @@ async function loadLeaveBalance() {
         
         if (res.ok && res.balance) {
             console.log(' 假期餘額數據:', res.balance);
-            renderLeaveBalance(res.balance);
+            renderLeaveBalance(res.balance, res.annual);
         } else {
             console.error(' 載入假期餘額失敗:', res);
         }
@@ -497,15 +497,79 @@ async function loadLeaveBalance() {
 }
 
 /**
+ * 特休明細卡：跟手寫的表一樣列出年資、本期期間、應給、上期未休、合計、已休、剩餘（天）
+ */
+function renderAnnualLeaveCard(annual) {
+    const days = hours => Math.round((Number(hours) || 0) / 8 * 1000) / 1000;
+    const dayText = hours => t('LEAVE_DAYS_VALUE', { days: days(hours) });
+    const card = document.createElement('div');
+    card.className = 'p-4 rounded-lg border border-indigo-200 bg-indigo-50 dark:bg-gray-800 dark:border-indigo-700';
+
+    const top = document.createElement('div');
+    top.className = 'flex justify-between items-baseline';
+    const title = document.createElement('span');
+    title.className = 'font-bold text-gray-800 dark:text-white';
+    title.textContent = t('ANNUAL_LEAVE');
+    const remain = document.createElement('span');
+    remain.className = 'text-indigo-600 dark:text-indigo-300 font-bold text-lg';
+    remain.textContent = t('ANNUAL_REMAINING', { days: days(annual.remaining) });
+    top.append(title, remain);
+    card.appendChild(top);
+
+    const sub = document.createElement('p');
+    sub.className = 'text-sm text-gray-600 dark:text-gray-300 mt-1';
+    if (!annual.hasHireDate) {
+        sub.textContent = t('ANNUAL_NO_HIRE');
+        card.appendChild(sub);
+        return card;
+    }
+    if (annual.periodIndex === 0) {
+        sub.textContent = t('ANNUAL_NOT_YET', { date: annual.nextGrantDate, days: days(annual.nextGrantHours) });
+        card.appendChild(sub);
+        return card;
+    }
+    sub.textContent = t('ANNUAL_TENURE_PERIOD', { years: annual.yearsOfService, start: annual.periodStart, end: annual.periodEnd });
+    card.appendChild(sub);
+
+    const grid = document.createElement('div');
+    grid.className = 'grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3';
+    [
+        ['ANNUAL_GRANTED', annual.granted],
+        ['ANNUAL_CARRIED', annual.carried],
+        ['ANNUAL_TOTAL', annual.total],
+        ['ANNUAL_USED', annual.used]
+    ].forEach(([key, hours]) => {
+        const box = document.createElement('div');
+        box.className = 'bg-white dark:bg-gray-700 rounded p-2 text-center';
+        const label = document.createElement('div');
+        label.className = 'text-xs text-gray-500 dark:text-gray-400';
+        label.textContent = t(key);
+        const value = document.createElement('div');
+        value.className = 'font-semibold text-gray-800 dark:text-white';
+        value.textContent = dayText(hours);
+        box.append(label, value);
+        grid.appendChild(box);
+    });
+    card.appendChild(grid);
+
+    const next = document.createElement('p');
+    next.className = 'text-xs text-gray-500 dark:text-gray-400 mt-2';
+    next.textContent = t('ANNUAL_NEXT_GRANT', { date: annual.nextGrantDate, days: days(annual.nextGrantHours) });
+    card.appendChild(next);
+    return card;
+}
+
+/**
  * 渲染假期餘額
  */
-function renderLeaveBalance(balance) {
+function renderLeaveBalance(balance, annual) {
     const listEl = document.getElementById('leave-balance-list');
     if (!listEl) return;
     
     console.log(' 開始渲染假期餘額:', balance);
     
     listEl.innerHTML = '';
+    if (annual) listEl.appendChild(renderAnnualLeaveCard(annual));
     
     const leaveOrder = [
         'ANNUAL_LEAVE', 'COMP_TIME_OFF', 'PERSONAL_LEAVE', 'SICK_LEAVE',
@@ -516,6 +580,7 @@ function renderLeaveBalance(balance) {
     ];
     
     leaveOrder.forEach(leaveType => {
+        if (annual && leaveType === 'ANNUAL_LEAVE') return;   // 上面的明細卡已經有了
         if (balance[leaveType] !== undefined) {
             const item = document.createElement('div');
             item.className = 'flex justify-between items-center p-3 bg-gray-50 dark:bg-gray-700 rounded-lg';
