@@ -23,7 +23,9 @@ const API_CONFIG = {
     start: '08:30',      // 上班
     end: '17:30',        // 下班
     lunchStart: '12:00', // 午休開始
-    lunchEnd: '13:00'    // 午休結束
+    lunchEnd: '13:00',   // 午休結束
+    flexible: true,      // 彈性上班：幾點上班都行，上班到下班（含午休）要滿 requiredHours 小時
+    requiredHours: 9
   }
   // 你也可以在這裡加入其他設定，例如：
   // timeout: 5000,

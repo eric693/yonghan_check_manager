@@ -821,7 +821,7 @@
                                     </label>
                                     <input type="datetime-local" 
                                         id="leave-start-datetime" 
-                                        step="3600"
+                                        step="60"
                                         onchange="updateWorkHoursPreview()"
                                         class="w-full p-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm dark:bg-gray-700 dark:text-white focus:ring-indigo-500 focus:border-indigo-500">
                                 </div>
@@ -833,7 +833,7 @@
                                     </label>
                                     <input type="datetime-local" 
                                         id="leave-end-datetime" 
-                                        step="3600"
+                                        step="60"
                                         onchange="updateWorkHoursPreview()"
                                         class="w-full p-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm dark:bg-gray-700 dark:text-white focus:ring-indigo-500 focus:border-indigo-500">
                                 </div>
@@ -1177,6 +1177,24 @@
                                 <input type="time" id="work-schedule-lunchEnd" value="13:00"
                                        class="w-full p-2 border border-gray-300 dark:border-gray-600 rounded-md dark:bg-gray-700 dark:text-white">
                             </div>
+                        </div>
+
+                        <!-- 彈性上班：幾點上班都可以，上班到下班（含午休）要滿幾小時 -->
+                        <div class="mb-4 p-3 rounded-lg border border-indigo-200 dark:border-indigo-700 bg-indigo-50 dark:bg-gray-800">
+                            <label class="flex items-center gap-2 font-medium text-gray-800 dark:text-white">
+                                <input type="checkbox" id="work-schedule-flexible" checked>
+                                <span data-i18n="WORK_SCHEDULE_FLEXIBLE">彈性上班（幾點上班都可以）</span>
+                            </label>
+                            <div class="mt-2 flex items-center gap-2">
+                                <label for="work-schedule-requiredHours" data-i18n="WORK_SCHEDULE_REQUIRED_HOURS"
+                                       class="text-sm text-gray-700 dark:text-gray-300">每天要待滿（含午休）</label>
+                                <input type="number" id="work-schedule-requiredHours" value="9" min="1" max="16" step="0.5"
+                                       class="w-20 p-2 border border-gray-300 dark:border-gray-600 rounded-md dark:bg-gray-700 dark:text-white">
+                                <span data-i18n="WORK_SCHEDULE_HOURS_UNIT" class="text-sm text-gray-700 dark:text-gray-300">小時</span>
+                            </div>
+                            <p data-i18n="WORK_SCHEDULE_FLEXIBLE_DESC" class="text-xs text-gray-500 dark:text-gray-400 mt-2">
+                                勾選後不算遲到；從上班卡到下班卡不滿這個時數就算早退。上面的上下班時間不再使用，請假時數一天最多算「待滿時數 − 午休」。
+                            </p>
                         </div>
 
                         <div class="flex gap-3">

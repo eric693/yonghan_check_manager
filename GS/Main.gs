@@ -87,6 +87,7 @@ const DEPLOY_CHECKS = [
                          String(handleLinePunchWithToken).indexOf('checkPunchSequence_') !== -1 &&
                          typeof handleGetTodayPunchStatus === 'function' && typeof hidePunchTimesInDetails_ === 'function'],
   ['LeaveManagement.gs', () => typeof submitLeaveRequest === 'function' && typeof syncAnnualLeave_ === 'function' &&
+                               typeof flexDayLeaveMinutes_ === 'function' &&
                                typeof computeLeaveStats_ === 'function'],
   ['LineApi.gs', () => typeof getLineUserInfo_ === 'function'],
   ['LineBotPunch.gs', () => typeof executePunch === 'function' && typeof sweepLinePunchTokens_ === 'function' &&
@@ -101,7 +102,7 @@ const DEPLOY_CHECKS = [
   ['Offboarding.gs', () => typeof handleOffboardEmployee === 'function'],
   ['OvertimeOperations.gs', () => typeof initOvertimeSheet === 'function'],
   ['PayrollRules.gs', () => typeof applyPayrollRules_ === 'function' && typeof payrollAttendanceZh_ === 'function' &&
-                             typeof computeLateEarlyMinutes_ === 'function'],
+                             typeof computeLateEarlyMinutes_ === 'function' && typeof flexEarlyMinutes_ === 'function'],
   ['PunchRules.gs', () => typeof checkPunchSequence_ === 'function' && typeof computeDayWorkFromPunches_ === 'function' &&
                            typeof recentSamePunch_ === 'function' && PUNCH_MAX_PER_TYPE === 3],
   ['QrPunch.gs', () => typeof qrPunch === 'function' && String(qrPunch).indexOf('checkPunchSequence_') !== -1],
@@ -115,7 +116,8 @@ const DEPLOY_CHECKS = [
   ['ShiftPay.gs', () => typeof computeShiftPay_ === 'function' && typeof handleSaveShiftPayConfig === 'function'],
   ['ShiftManagement.gs', () => typeof shiftRowBreakMinutes_ === 'function' && String(updateShift).indexOf('updateData.employeeId') !== -1],
   ['ShiftTemplates.gs', () => typeof computeNetWorkMinutes_ === 'function' && typeof handleSaveShiftTemplates === 'function'],
-  ['SystemSettings.gs', () => typeof validatePayrollRules_ === 'function'],
+  ['SystemSettings.gs', () => typeof validatePayrollRules_ === 'function' &&
+                             String(validateWorkSchedule_).indexOf('requiredHours') !== -1],
   ['Utils.gs', () => typeof getParam === 'function' && typeof getSheetValues_ === 'function'],
   ['WeeklyPattern.gs', () => typeof generateShiftsFromPattern_ === 'function' && typeof handleSaveWeeklyPattern === 'function'],
   ['WorklogHandlers.gs', () => typeof handleSubmitWorklog === 'function'],

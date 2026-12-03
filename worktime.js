@@ -29,7 +29,9 @@ function getWorkSchedule() {
         start: cfg.start || '08:30',
         end: cfg.end || '17:30',
         lunchStart: cfg.lunchStart || '12:00',
-        lunchEnd: cfg.lunchEnd || '13:00'
+        lunchEnd: cfg.lunchEnd || '13:00',
+        flexible: cfg.flexible !== false,
+        requiredHours: Number(cfg.requiredHours) || 9
     };
 }
 
@@ -58,6 +60,11 @@ function validateWorkSchedule(schedule) {
         toMin(schedule.lunchEnd) > toMin(schedule.end)) {
         return t('WORK_SCHEDULE_ERR_LUNCH_RANGE');
     }
+    const required = Number(schedule.requiredHours);
+    if (!isFinite(required) || required < 1 || required > 16 ||
+        required * 60 <= toMin(schedule.lunchEnd) - toMin(schedule.lunchStart)) {
+        return t('WORK_SCHEDULE_ERR_REQUIRED_HOURS');
+    }
 
     return null;
 }
@@ -76,6 +83,8 @@ function applyWorkSchedule(schedule) {
         }
         clean[field] = String(schedule[field]).trim();
     }
+    clean.flexible = schedule.flexible !== false && String(schedule.flexible) !== 'false';
+    clean.requiredHours = Number(schedule.requiredHours) || 9;
 
     API_CONFIG.workSchedule = clean;
 
@@ -131,8 +140,14 @@ function renderWorkScheduleNote() {
     if (!el || typeof t !== 'function') return;
 
     // 語系還沒載入時 t() 會原樣回傳鍵名，這時維持 HTML 裡的預設文字
-    const text = t('LUNCH_BREAK_NOTE', getWorkSchedule());
-    if (text === 'LUNCH_BREAK_NOTE') return;
+    const schedule = getWorkSchedule();
+    const key = schedule.flexible ? 'LEAVE_FLEX_NOTE' : 'LUNCH_BREAK_NOTE';
+    const lunchHours = (() => {
+        const toMin = hhmm => { const [h, m] = String(hhmm).split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+        return Math.max(0, toMin(schedule.lunchEnd) - toMin(schedule.lunchStart)) / 60;
+    })();
+    const text = t(key, Object.assign({}, schedule, { dayHours: Math.round((schedule.requiredHours - lunchHours) * 100) / 100 }));
+    if (text === key) return;
 
     el.textContent = text;
 }
@@ -146,6 +161,10 @@ function fillWorkScheduleForm() {
         const input = document.getElementById(`work-schedule-${field}`);
         if (input) input.value = schedule[field];
     }
+    const flexible = document.getElementById('work-schedule-flexible');
+    if (flexible) flexible.checked = schedule.flexible;
+    const required = document.getElementById('work-schedule-requiredHours');
+    if (required) required.value = schedule.requiredHours;
 }
 
 /**
@@ -172,6 +191,8 @@ async function saveWorkSchedule() {
     for (const field of WORK_SCHEDULE_FIELDS) {
         schedule[field] = (document.getElementById(`work-schedule-${field}`)?.value || '').trim();
     }
+    schedule.flexible = !!document.getElementById('work-schedule-flexible')?.checked;
+    schedule.requiredHours = (document.getElementById('work-schedule-requiredHours')?.value || '').trim();
 
     // 先在前端擋掉明顯錯誤的組合，後端也會再驗一次
     const error = validateWorkSchedule(schedule);
@@ -183,7 +204,7 @@ async function saveWorkSchedule() {
     if (btn) btn.disabled = true;
 
     try {
-        const query = WORK_SCHEDULE_FIELDS
+        const query = [...WORK_SCHEDULE_FIELDS, 'flexible', 'requiredHours']
             .map(field => `${field}=${encodeURIComponent(schedule[field])}`)
             .join('&');
         const res = await callApifetch(`updateWorkSchedule&${query}`, null);

@@ -98,6 +98,21 @@ function validateWorkSchedule_(input) {
     return { ok: false, msg: '午休時間必須落在上班與下班時間之間' };
   }
 
+  // 彈性上班（沒給就用預設值）
+  const flex = input && input.flexible;
+  schedule.flexible = flex === undefined || flex === null || flex === ''
+    ? DEFAULT_WORK_SCHEDULE.flexible
+    : (flex === true || String(flex) === 'true');
+  const required = input && input.requiredHours !== undefined && input.requiredHours !== ''
+    ? Number(input.requiredHours) : DEFAULT_WORK_SCHEDULE.requiredHours;
+  if (!isFinite(required) || required < 1 || required > 16) {
+    return { ok: false, msg: '每天要待滿的時數要在 1～16 小時之間' };
+  }
+  if (required * 60 <= lunchEnd - lunchStart) {
+    return { ok: false, msg: '每天要待滿的時數要比午休長' };
+  }
+  schedule.requiredHours = Math.round(required * 100) / 100;
+
   return { ok: true, workSchedule: schedule };
 }
 
@@ -172,7 +187,9 @@ function handleUpdateWorkSchedule(params) {
       start: params.start,
       end: params.end,
       lunchStart: params.lunchStart,
-      lunchEnd: params.lunchEnd
+      lunchEnd: params.lunchEnd,
+      flexible: params.flexible,
+      requiredHours: params.requiredHours
     });
 
     if (!checked.ok) {

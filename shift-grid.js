@@ -23,6 +23,7 @@ const GRID_LEAVE_COLOR = { bg: '#f3f4f6', fg: '#6b7280', dot: '#9ca3af' };
 
 let gridWeekStart = null;        // 這一週的星期一（Date，當地時間）
 let gridShifts = [];
+let gridWorkRule = { flexible: false, requiredMinutes: 540 };   // 後端的工作時段設定（彈性上班）
 let gridPunches = {};            // 實際打卡：{ 員工ID: { 'yyyy-MM-dd': [{ in, out, pending }] } }，只有管理員有
 let gridHolidays = [];
 let gridLoading = 0;
@@ -162,6 +163,7 @@ async function loadGridPunches(dates) {
     try {
         const query = new URLSearchParams({ startDate: toLocalDateStr(from), endDate: toLocalDateStr(to) }).toString();
         const data = await apiRequestJson(`getGridPunches&${query}`, { allowRetry: true, timeoutMs: 45000 });
+        if (data.ok && data.workRule) gridWorkRule = data.workRule;
         return data.ok ? pairGridPunches(data.records || []) : {};
     } catch (error) {
         console.warn('載入實際打卡失敗:', error);
@@ -217,11 +219,23 @@ function gridPunchHtml(segments, shifts, date) {
         const st = formatTimeOnly(s.startTime), en = formatTimeOnly(s.endTime);
         return st && !(st === '00:00' && en === '00:00');
     });
+    // 彈性上班：不看表定時間，第一張上班卡到最後一張下班卡（含午休）不滿要求的時數就是早退
+    const flexible = gridWorkRule.flexible;
+    let flexEarly = 0;
+    if (flexible) {
+        const first = segments[0], last = segments[segments.length - 1];
+        if (first.in && last.out) {
+            let span = gridMinutesOf(last.out) - gridMinutesOf(first.in);
+            if (last.outDate && last.outDate !== date) span += 24 * 60;
+            if (span < gridWorkRule.requiredMinutes) flexEarly = gridWorkRule.requiredMinutes - span;
+        }
+    }
     return segments.map((seg, i) => {
-        const shift = timed[i] || null;   // 第 n 段對第 n 個班（兩頭班）
+        const shift = flexible ? null : (timed[i] || null);   // 第 n 段對第 n 個班（兩頭班）
         const flags = [];
         if (!seg.in) flags.push({ key: 'GRID_PUNCH_NO_IN', bad: true });
         if (!seg.out) flags.push({ key: 'GRID_PUNCH_NO_OUT', bad: true });
+        if (flexible && flexEarly && i === segments.length - 1) flags.push({ key: 'GRID_PUNCH_FLEX_SHORT', minutes: flexEarly });
         if (shift && seg.in) {
             const late = gridMinutesOf(seg.in) - gridMinutesOf(formatTimeOnly(shift.startTime));
             if (late > 0) flags.push({ key: 'GRID_PUNCH_LATE', minutes: late });
@@ -231,7 +245,7 @@ function gridPunchHtml(segments, shifts, date) {
             const crossesMidnight = gridMinutesOf(formatTimeOnly(shift.endTime)) <= gridMinutesOf(formatTimeOnly(shift.startTime));
             if (early > 0 && !crossesMidnight) flags.push({ key: 'GRID_PUNCH_EARLY', minutes: early });
         }
-        if (!shift && !timed.length) flags.push({ key: 'GRID_PUNCH_NO_SHIFT' });
+        if (!flexible && !shift && !timed.length) flags.push({ key: 'GRID_PUNCH_NO_SHIFT' });
         if (seg.pending) flags.push({ key: 'GRID_PUNCH_PENDING' });
 
         const nextDay = seg.outDate && seg.outDate !== date ? t('GRID_PUNCH_NEXT_DAY') : '';

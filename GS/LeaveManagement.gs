@@ -72,33 +72,9 @@ function submitLeaveRequest(sessionToken, leaveType, startDateTime, endDateTime,
       };
     }
 
-    Logger.log(' 檢查是否為整點時間...');
-
-    const startMinutes = start.getMinutes();
-    const startSeconds = start.getSeconds();
-    const endMinutes = end.getMinutes();
-    const endSeconds = end.getSeconds();
-
-    if (startMinutes !== 0 || startSeconds !== 0) {
-      Logger.log(` 開始時間不是整點: ${start.toISOString()}`);
-      return {
-        ok: false,
-        code: "ERR_INVALID_TIME_FORMAT",
-        msg: "開始時間必須是整點（例如：09:00, 10:00）"
-      };
-    }
-
-    if (endMinutes !== 0 || endSeconds !== 0) {
-      Logger.log(` 結束時間不是整點: ${end.toISOString()}`);
-      return {
-        ok: false,
-        code: "ERR_INVALID_TIME_FORMAT",
-        msg: "結束時間必須是整點（例如：09:00, 10:00）"
-      };
-    }
-
-    Logger.log(' 時間格式檢查通過（整點）');
-    Logger.log('');
+    // 可以選到分鐘（以前只能整點）；秒數一律去掉
+    start.setSeconds(0, 0);
+    end.setSeconds(0, 0);
 
     Logger.log(' 計算工作時數和天數（無時段限制）...');
     
@@ -249,8 +225,18 @@ const DEFAULT_WORK_SCHEDULE = {
   start: '08:30',       // 上班
   end: '17:30',         // 下班
   lunchStart: '12:00',  // 午休開始
-  lunchEnd: '13:00'     // 午休結束
+  lunchEnd: '13:00',    // 午休結束
+  // 彈性上班：幾點上班都可以，從上班卡到下班卡（含午休）要滿 requiredHours 小時，不足就算早退；
+  // 不算遲到。請假時數也不看上下班時間，一天最多算 requiredHours 扣掉午休（9 − 1 = 8 小時）。
+  flexible: true,
+  requiredHours: 9
 };
+
+/** 彈性上班時，一天最多算幾分鐘的請假（要待滿的時數扣掉午休） */
+function flexDayLeaveMinutes_(schedule) {
+  const lunch = Math.max(0, toMinutesOfDay_(schedule.lunchEnd) - toMinutesOfDay_(schedule.lunchStart));
+  return Math.max(0, Math.round(Number(schedule.requiredHours) * 60) - lunch);
+}
 
 function toMinutesOfDay_(hhmm) {
   const parts = String(hhmm).split(':');
@@ -278,7 +264,9 @@ function calculateWorkHoursAndDays_Unlimited(start, end) {
       start: toMinutesOfDay_(workSchedule.start),
       end: toMinutesOfDay_(workSchedule.end),
       lunchStart: toMinutesOfDay_(workSchedule.lunchStart),
-      lunchEnd: toMinutesOfDay_(workSchedule.lunchEnd)
+      lunchEnd: toMinutesOfDay_(workSchedule.lunchEnd),
+      flexible: workSchedule.flexible === true,
+      dayCap: flexDayLeaveMinutes_(workSchedule)
     };
 
     let totalMinutes = 0;
@@ -309,10 +297,17 @@ function calculateWorkHoursAndDays_Unlimited(start, end) {
         const fromMin = from.getHours() * 60 + from.getMinutes();
         const toMin = to.getHours() * 60 + to.getMinutes() + (to.getSeconds() >= 59 ? 1 : 0);
 
-        let minutes = overlapMinutes_(fromMin, toMin, cfg.start, cfg.end);
-        // 午休不算請假
-        minutes -= overlapMinutes_(Math.max(fromMin, cfg.start), Math.min(toMin, cfg.end), cfg.lunchStart, cfg.lunchEnd);
-        minutes = Math.max(0, minutes);
+        let minutes;
+        if (cfg.flexible) {
+          // 彈性上班：請幾點到幾點就算幾點，扣午休，一天最多 dayCap
+          minutes = (toMin - fromMin) - overlapMinutes_(fromMin, toMin, cfg.lunchStart, cfg.lunchEnd);
+          minutes = Math.min(Math.max(0, minutes), cfg.dayCap);
+        } else {
+          minutes = overlapMinutes_(fromMin, toMin, cfg.start, cfg.end);
+          // 午休不算請假
+          minutes -= overlapMinutes_(Math.max(fromMin, cfg.start), Math.min(toMin, cfg.end), cfg.lunchStart, cfg.lunchEnd);
+          minutes = Math.max(0, minutes);
+        }
 
         if (minutes > 0) {
           Logger.log(`   ${dateStr} 計入 ${(minutes / 60).toFixed(2)} 小時`);

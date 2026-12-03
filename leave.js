@@ -101,11 +101,17 @@ function toMinutesOfDay(hhmm) {
 
 function workScheduleConfig() {
     const cfg = (typeof API_CONFIG !== 'undefined' && API_CONFIG.workSchedule) || {};
+    const lunchStart = toMinutesOfDay(cfg.lunchStart || '12:00');
+    const lunchEnd = toMinutesOfDay(cfg.lunchEnd || '13:00');
+    const requiredHours = Number(cfg.requiredHours) || 9;
     return {
         start: toMinutesOfDay(cfg.start || '08:30'),
         end: toMinutesOfDay(cfg.end || '17:30'),
-        lunchStart: toMinutesOfDay(cfg.lunchStart || '12:00'),
-        lunchEnd: toMinutesOfDay(cfg.lunchEnd || '13:00')
+        lunchStart,
+        lunchEnd,
+        // 彈性上班：不看上下班時間，請幾點到幾點就算幾點（扣午休），一天最多 requiredHours − 午休
+        flexible: cfg.flexible !== false,
+        dayCap: Math.max(0, Math.round(requiredHours * 60) - Math.max(0, lunchEnd - lunchStart))
     };
 }
 
@@ -158,9 +164,15 @@ function calculateWorkHours(startTime, endTime) {
         const fromMin = from.getHours() * 60 + from.getMinutes();
         const toMin = to.getHours() * 60 + to.getMinutes() + (to.getSeconds() >= 59 ? 1 : 0);
 
-        let minutes = overlap(fromMin, toMin, cfg.start, cfg.end);
-        // 午休不算請假
-        minutes -= overlap(Math.max(fromMin, cfg.start), Math.min(toMin, cfg.end), cfg.lunchStart, cfg.lunchEnd);
+        let minutes;
+        if (cfg.flexible) {
+            minutes = (toMin - fromMin) - overlap(fromMin, toMin, cfg.lunchStart, cfg.lunchEnd);
+            minutes = Math.min(Math.max(0, minutes), cfg.dayCap);
+        } else {
+            minutes = overlap(fromMin, toMin, cfg.start, cfg.end);
+            // 午休不算請假
+            minutes -= overlap(Math.max(fromMin, cfg.start), Math.min(toMin, cfg.end), cfg.lunchStart, cfg.lunchEnd);
+        }
 
         totalMinutes += Math.max(0, minutes);
         cursor.setDate(cursor.getDate() + 1);
@@ -433,20 +445,7 @@ function validateLeaveForm() {
         return false;
     }
     
-    // 檢查是否為整點時間
-    const start = new Date(startTime);
-    const end = new Date(endTime);
-    
-    if (start.getMinutes() !== 0 || start.getSeconds() !== 0) {
-        showNotification(t('NOTIF_START_TIME_ON_HOUR'), 'error');
-        return false;
-    }
-    
-    if (end.getMinutes() !== 0 || end.getSeconds() !== 0) {
-        showNotification(t('NOTIF_END_TIME_ON_HOUR'), 'error');
-        return false;
-    }
-    
+    // 時間可以選到分鐘（以前只能整點）
     if (!reason.trim() || reason.trim().length < 2) {
         showNotification(t('NOTIF_LEAVE_REASON_2'), 'error');
         return false;
@@ -459,10 +458,6 @@ function validateLeaveForm() {
         return false;
     }
     
-    if (!Number.isInteger(workHours)) {
-        showNotification(t('NOTIF_LEAVE_HOURS_INTEGER', { hours: workHours }), 'error');
-        return false;
-    }
     
     return true;
 }

@@ -125,7 +125,10 @@ function handleGetGridPunches(params) {
     const records = listPunchRecords_(start, end, '').map(r => ({
       date: r.date, time: r.time, userId: r.userId, type: r.type, status: r.status
     }));
-    return { ok: true, records: records };
+    const schedule = getWorkSchedule_();
+    // 排班表照這個標遲到早退：彈性上班只看有沒有待滿 requiredHours
+    const workRule = { flexible: !!schedule.flexible, requiredMinutes: Math.round(Number(schedule.requiredHours || 9) * 60) };
+    return { ok: true, records: records, workRule: workRule };
   } catch (error) {
     Logger.log(' handleGetGridPunches 錯誤: ' + error.message);
     return { ok: false, msg: error.toString() };

@@ -143,9 +143,22 @@ function payrollScheduledMinutes_(shift) {
 function computeLateEarlyMinutes_(attendance, shiftMap, skipDates) {
   const days = [];
   let lateMinutes = 0, earlyMinutes = 0;
+  const schedule = typeof getWorkSchedule_ === 'function' ? getWorkSchedule_() : null;
+  // 有排班的人只看有班的那幾天；完全沒排班的人，每個有打卡的日子都看（彈性上班才會這樣算）
+  const hasShifts = Object.keys(shiftMap || {}).some(d => payrollScheduledMinutes_(shiftMap[d]));
   (attendance || []).forEach(r => {
     if (!r || (skipDates && skipDates[r.date])) return;
     const shift = shiftMap && shiftMap[r.date];
+    if (schedule && schedule.flexible) {
+      // 彈性上班：不算遲到；第一張上班卡到最後一張下班卡（含午休）不滿 requiredHours 就是早退
+      if (hasShifts && !payrollScheduledMinutes_(shift)) return;
+      const early = flexEarlyMinutes_(r, schedule);
+      if (early) {
+        days.push({ date: r.date, late: 0, early: early });
+        earlyMinutes += early;
+      }
+      return;
+    }
     if (!payrollScheduledMinutes_(shift)) return;
     const start = payrollTimeToMinutes_(shift.startTime);
     let end = payrollTimeToMinutes_(shift.endTime);
@@ -168,6 +181,21 @@ function computeLateEarlyMinutes_(attendance, shiftMap, skipDates) {
     }
   });
   return { lateMinutes: lateMinutes, earlyMinutes: earlyMinutes, days: days };
+}
+
+/**
+ * 彈性上班的早退分鐘：要待滿 requiredHours（含午休），從第一張上班卡算到最後一張下班卡。
+ * 沒有下班卡（忘了打）不算早退，那是漏打卡。
+ */
+function flexEarlyMinutes_(record, schedule) {
+  const segs = (record.segments && record.segments.length) ? record.segments : [];
+  const firstIn = payrollTimeToMinutes_(segs.length ? segs[0].start : record.punchIn);
+  let lastOut = payrollTimeToMinutes_(segs.length ? segs[segs.length - 1].end : record.punchOut);
+  if (firstIn === null || lastOut === null) return 0;
+  if (lastOut < firstIn) lastOut += 24 * 60;   // 過了午夜才下班
+  const required = Math.round(Number(schedule.requiredHours) * 60);
+  const early = required - (lastOut - firstIn);
+  return early > 0 && early < required ? early : 0;
 }
 
 /** 核准請假涵蓋的日期：從開始日起算 ceil(天數) 天（半天、時數假只算開始那天） */
@@ -353,10 +381,12 @@ function evaluateFullTimeAttendance_(rules, attendance, shiftMap, leaves, yearMo
   const byDate = {};
   attendance.forEach(r => { byDate[r.date] = r; });
 
-  // 遲到：當天第一次上班卡 vs 排班上班時間
+  // 遲到：當天第一次上班卡 vs 排班上班時間（彈性上班沒有遲到）
   let lateGraceUsed = 0;
   let lateOver = 0;
+  const flexible = typeof getWorkSchedule_ === 'function' && getWorkSchedule_().flexible;
   attendance.forEach(r => {
+    if (flexible) return;
     const shift = shiftMap[r.date];
     if (!payrollScheduledMinutes_(shift)) return;
     const firstIn = (r.segments && r.segments.length) ? r.segments[0].start : r.punchIn;
