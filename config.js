@@ -19,6 +19,12 @@ const API_CONFIG = {
   // 工作表；登入後 worktime.js 會把後端的值覆寫到這裡。這組只在還沒跟後端
   // 要到設定之前使用，要改預設值請同步 GS/LeaveManagement.gs 的
   // DEFAULT_WORK_SCHEDULE。
+  // 功能開關：false = 畫面上不顯示這個模組（程式和試算表資料都還在，改回 true 就恢復）
+  features: {
+    shift: false,     // 排班（分頁、使用手冊的排班章節）
+    expense: false    // 費用申請（分頁、管理員的費用審核）
+  },
+
   workSchedule: {
     start: '08:30',      // 上班
     end: '17:30',        // 下班

@@ -183,6 +183,17 @@ function calculateWorkHours(startTime, endTime) {
     return finalHours;
 }
 
+/** 請假、加班都以半小時為單位：時間是整點或半點（"…T09:30" 或 "09:30"） */
+function isHalfHourPick(value) {
+    const m = /(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(String(value || ''));
+    return !!m && Number(m[2]) % 30 === 0;
+}
+/** 時數是 0.5 的倍數、最少 0.5 */
+function isHalfHourHours(hours) {
+    const h = Number(hours);
+    return isFinite(h) && h >= 0.5 && Math.abs(h * 2 - Math.round(h * 2)) < 1e-6;
+}
+
 /**
  * 更新工時預覽（即時顯示）
  */
@@ -229,9 +240,12 @@ function updateWorkHoursPreview() {
     if (workHours <= 0) {
         hasError = true;
         errorMsg = ' 結束時間必須晚於開始時間';
-    } else if (!Number.isInteger(workHours)) {
+    } else if (!isHalfHourPick(startTime) || !isHalfHourPick(endTime)) {
         hasError = true;
-        errorMsg = ` 請假時數必須是整數小時（目前為 ${workHours} 小時）\n請調整時間使其為整數小時`;
+        errorMsg = t('HALF_HOUR_TIME_ONLY');
+    } else if (!isHalfHourHours(workHours)) {
+        hasError = true;
+        errorMsg = t('HALF_HOUR_HOURS_ONLY', { hours: workHours });
     }
     
     // 顯示警告訊息
@@ -445,7 +459,11 @@ function validateLeaveForm() {
         return false;
     }
     
-    // 時間可以選到分鐘（以前只能整點）
+    // 以半小時為單位：只能選整點或半點
+    if (!isHalfHourPick(startTime) || !isHalfHourPick(endTime)) {
+        showNotification(t('HALF_HOUR_TIME_ONLY'), 'error');
+        return false;
+    }
     if (!reason.trim() || reason.trim().length < 2) {
         showNotification(t('NOTIF_LEAVE_REASON_2'), 'error');
         return false;
@@ -455,6 +473,10 @@ function validateLeaveForm() {
     
     if (workHours <= 0) {
         showNotification(t('NOTIF_LEAVE_HOURS_POSITIVE'), 'error');
+        return false;
+    }
+    if (!isHalfHourHours(workHours)) {
+        showNotification(t('HALF_HOUR_HOURS_ONLY', { hours: workHours }), 'error');
         return false;
     }
     

@@ -117,11 +117,6 @@ function findEmployeeByLineUserId_(userId) {
       
       const finalName = nameOverride || displayName; // 優先使用手動設定的姓名
       
-      Logger.log(` 查詢員工: ${userId}`);
-      Logger.log(`   displayName: ${displayName}`);
-      Logger.log(`   nameOverride: ${nameOverride}`);
-      Logger.log(`   最終姓名: ${finalName}`);
-      
       return {
         ok: true,
         userId: values[i][0],        //  LINE userId
@@ -2064,11 +2059,55 @@ function deleteEmployeeBasicInfo(employeeId) {
 // 不必再讀一次 Session 表、員工名單
 const _sessionCheckCache = {};
 
+// 跨請求的登入快取：每個請求都要確認登入，以前每次都讀整張 Session 表和員工名單（兩張表），
+// 現在 5 分鐘內同一個登入直接用快取。改權限、刪員工、離職、改姓名這類動作會讓所有快取失效
+// （bumpSessionCache_，在 Main.gs 的 doGet 統一呼叫），所以不會拿到過時的權限。
+const SESSION_CACHE_TTL = 300;          // 秒
+const SESSION_CACHE_VER_KEY = 'sess_ver';
+
+function sessionCacheVersion_(cache) {
+  let ver = cache.get(SESSION_CACHE_VER_KEY);
+  if (!ver) {
+    ver = String(Date.now());
+    cache.put(SESSION_CACHE_VER_KEY, ver, 21600);
+  }
+  return ver;
+}
+
+/** 讓所有登入快取失效（換一個版本號，舊的快取就再也對不到） */
+function bumpSessionCache_() {
+  try {
+    CacheService.getScriptCache().put(SESSION_CACHE_VER_KEY, String(Date.now()), 21600);
+  } catch (e) {
+    Logger.log(' 清除登入快取失敗: ' + e.message);
+  }
+}
+
 function checkSession_(sessionToken) {
   if (!sessionToken) return { ok: false, code: "MISSING_SESSION_TOKEN" };
   if (_sessionCheckCache[sessionToken]) return _sessionCheckCache[sessionToken];
+
+  let cache = null, key = '';
+  try {
+    cache = CacheService.getScriptCache();
+    key = 'sess_' + sessionCacheVersion_(cache) + '_' + sessionToken;
+    const hit = cache.get(key);
+    if (hit) {
+      const cached = JSON.parse(hit);
+      _sessionCheckCache[sessionToken] = cached;
+      return cached;
+    }
+  } catch (e) {
+    cache = null;   // 快取壞了就照舊讀表
+  }
+
   const result = checkSessionUncached_(sessionToken);
-  if (result.ok) _sessionCheckCache[sessionToken] = result;
+  if (result.ok) {
+    _sessionCheckCache[sessionToken] = result;
+    if (cache) {
+      try { cache.put(key, JSON.stringify(result), SESSION_CACHE_TTL); } catch (e) { /* 寫不進快取不影響 */ }
+    }
+  }
   return result;
 }
 

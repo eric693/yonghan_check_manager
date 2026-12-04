@@ -10,7 +10,9 @@
 // shift.js 自己直接組網址 fetch —— 那幾支永遠是 GET，改設定也沒用。抽成這支
 // 共用模組之後，只要改 config.js 一個開關，全站都會跟著改。
 
-const API_TIMEOUT_MS = 20000; // 後端沒回應時的等待上限
+// 後端沒回應時的等待上限。Apps Script 閒置一陣子後第一個請求要先「暖機」，
+// 加上讀試算表，偶爾會超過 20 秒；以前 20 秒就放棄，員工看到的是「連線失敗」
+const API_TIMEOUT_MS = 30000;
 
 // 前端是靜態部署（GitHub Pages 推上去就生效），後端要手動重新部署 Apps Script，
 // 兩邊不會同時更新。如果後端還是舊版、doPost 不認得這個 action，POST 會失敗，

@@ -749,6 +749,7 @@ function handleAdminUpdateOvertime(params) {
     const hours = Number(params.hours);
     if (!startOk || !endOk) return { ok: false, code: 'RECORDS_DATE', msg: '時間格式要是 HH:mm' };
     if (!isFinite(hours) || hours <= 0 || hours > 24) return { ok: false, code: 'RECORDS_HOURS', msg: '加班時數要大於 0、最多 24' };
+    if (!isHalfHourMultiple_(hours)) return { ok: false, code: 'RECORDS_HOURS', msg: '加班時數要以半小時為單位（0.5、1、1.5⋯）' };
 
     const lock = LockService.getScriptLock();
     lock.waitLock(20000);

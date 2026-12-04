@@ -248,7 +248,7 @@ function openHistoryAdjustDialog() {
                 <textarea id="history-adjust-reason" 
                           rows="4" 
                           required
-                          placeholder="請詳細說明為什麼需要補打卡（至少 10 個字）&#10;例如：&#10;- 當天忘記打卡&#10;- 系統故障無法打卡&#10;- 外出洽公不在打卡範圍&#10;- 手機沒電無法打卡"
+                          placeholder="請詳細說明為什麼需要補打卡（至少 2 個字）&#10;例如：&#10;- 當天忘記打卡&#10;- 系統故障無法打卡&#10;- 外出洽公不在打卡範圍&#10;- 手機沒電無法打卡"
                           class="w-full p-3 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:ring-2 focus:ring-yellow-500 focus:border-transparent"></textarea>
                 <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                      理由越詳細，主管審核通過率越高
@@ -326,7 +326,7 @@ async function submitHistoryAdjust() {
             timeInput.focus();
             return;
         }
-        if (reason.length < 10) {
+        if (reason.length < 2) {   // 跟後端一樣至少 2 個字（以前前端要 10 個字，後端只要 2）
             showNotification(t('NOTIF_ADJUST_REASON_10'), 'error');
             reasonInput.focus();
             return;

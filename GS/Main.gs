@@ -59,6 +59,14 @@ const ROUTE_ACCESS = {
   createLoginLink: 'admin'
 };
 
+// 這些動作成功後，已快取的登入資料（姓名、權限、在職狀態）可能過時，要讓快取失效（DbOperations.gs）
+const SESSION_CHANGING_ACTIONS = {
+  updateUserRole: true, deleteUser: true, updateEmployeeName: true, offboardEmployee: true,
+  reinstateEmployee: true, redeemLoginLink: true, getProfile: true, createNoLineEmployee: true,
+  setEmployeeBasicInfo: true, deleteEmployeeBasicInfo: true,
+  adminUpdateSheetRow: true, adminAddSheetRow: true, adminDeleteSheetRow: true
+};
+
 /**
  * 健康檢查（不需登入）：確認 Apps Script 上每個 .gs 檔都在、而且是最新版。
  *
@@ -77,7 +85,8 @@ const DEPLOY_CHECKS = [
   ['DatabaseSetup.gs', () => typeof setupLeaveSystemDatabase === 'function'],
   ['DbOperations.gs', () => typeof isEmployeeRowMisaligned_ === 'function' && typeof deleteLocation === 'function' && punch.length >= 6 &&
                             typeof checkSessionUncached_ === 'function' && typeof writeSession_ === 'function' &&
-                            String(writeSession_).indexOf('createSessionForUser_') !== -1],
+                            String(writeSession_).indexOf('createSessionForUser_') !== -1 &&
+                            typeof bumpSessionCache_ === 'function'],
   ['EmployeeSheetRepair.gs', () => typeof readOriginalLockedNames_ === 'function'],
   ['Expense.gs', () => typeof handleReviewExpense === 'function'],
   ['Holidays.gs', () => typeof isDoublePayHoliday_ === 'function' && typeof handleSaveHolidays === 'function'],
@@ -87,7 +96,7 @@ const DEPLOY_CHECKS = [
                          String(handleLinePunchWithToken).indexOf('checkPunchSequence_') !== -1 &&
                          typeof handleGetTodayPunchStatus === 'function' && typeof hidePunchTimesInDetails_ === 'function'],
   ['LeaveManagement.gs', () => typeof submitLeaveRequest === 'function' && typeof syncAnnualLeave_ === 'function' &&
-                               typeof flexDayLeaveMinutes_ === 'function' &&
+                               typeof flexDayLeaveMinutes_ === 'function' && typeof isHalfHourMultiple_ === 'function' &&
                                typeof computeLeaveStats_ === 'function'],
   ['LineApi.gs', () => typeof getLineUserInfo_ === 'function'],
   ['LineBotPunch.gs', () => typeof executePunch === 'function' && typeof sweepLinePunchTokens_ === 'function' &&
@@ -100,7 +109,8 @@ const DEPLOY_CHECKS = [
   ['LoginLinks.gs', () => typeof handleRedeemLoginLink === 'function' && typeof createSessionForUser_ === 'function' &&
                            typeof bindLineAccount_ === 'function'],
   ['Offboarding.gs', () => typeof handleOffboardEmployee === 'function'],
-  ['OvertimeOperations.gs', () => typeof initOvertimeSheet === 'function'],
+  ['OvertimeOperations.gs', () => typeof initOvertimeSheet === 'function' &&
+                                  String(submitOvertimeRequest).indexOf('isHalfHourTime_') !== -1],
   ['PayrollRules.gs', () => typeof applyPayrollRules_ === 'function' && typeof payrollAttendanceZh_ === 'function' &&
                              typeof computeLateEarlyMinutes_ === 'function' && typeof flexEarlyMinutes_ === 'function'],
   ['PunchRules.gs', () => typeof checkPunchSequence_ === 'function' && typeof computeDayWorkFromPunches_ === 'function' &&
@@ -175,8 +185,16 @@ function doGet(e) {
 
   // 通過權限關卡的使用者，寫操作記錄時直接沿用，不必再查一次 session
   let requestUser = null;
+  const startedAt = Date.now();
+
+  // 每個請求花多久記在「執行項目」的記錄裡，慢的時候看得出是哪個功能
+  function afterRequest_(obj) {
+    if (SESSION_CHANGING_ACTIONS[action] && obj && (obj.ok || obj.success)) bumpSessionCache_();
+    console.log(`[耗時] ${action} ${Date.now() - startedAt}ms`);
+  }
 
   function respond(obj) {
+    afterRequest_(obj);
     logAdminAction_(action, e.parameter, obj, requestUser);
     return ContentService.createTextOutput(
       `${callback}(${JSON.stringify(obj)})`
@@ -184,6 +202,7 @@ function doGet(e) {
   }
   
   function respond1(obj) {
+    afterRequest_(obj);
     logAdminAction_(action, e.parameter, obj, requestUser);
     const output = ContentService.createTextOutput(JSON.stringify(obj));
     output.setMimeType(ContentService.MimeType.JSON);

@@ -1804,7 +1804,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     const TAB_RELOAD_INTERVAL_MS = 30000; // 同一分頁 30 秒內不重複載入
     const tabLoadedAt = {};
     
+    // 關掉的模組（config.js 的 features）：藏起分頁按鈕與管理員的審核區塊
+    const featureOn = name => !(typeof API_CONFIG !== 'undefined' && API_CONFIG.features && API_CONFIG.features[name] === false);
+    const DISABLED_TABS = { 'shift-view': !featureOn('shift'), 'expense-view': !featureOn('expense') };
+    if (DISABLED_TABS['shift-view']) document.getElementById('tab-shift-btn')?.remove();
+    if (DISABLED_TABS['expense-view']) {
+        document.getElementById('tab-expense-btn')?.remove();
+        document.getElementById('admin-expense-card')?.remove();
+    }
+
     const switchTab = (tabId) => {
+        if (DISABLED_TABS[tabId]) tabId = 'dashboard-view';
         // 修改這一行，加入 'shift-view'
         const tabs = ['dashboard-view', 'monthly-view', 'location-view', 'shift-view', 'admin-view', 'overtime-view', 'leave-view', 'salary-view', 'worklog-view', 'expense-view'];
         
@@ -1864,7 +1874,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             initWorkScheduleAdmin();
             initAdminAnalysis();
             if (typeof loadAllUsers === 'function') loadAllUsers();
-            if (typeof loadPendingExpenses === 'function') loadPendingExpenses();
+            if (!DISABLED_TABS['expense-view'] && typeof loadPendingExpenses === 'function') loadPendingExpenses();
             if (typeof initKioskAdmin === 'function') initKioskAdmin();
             if (typeof initAdminAuditLog === 'function') initAdminAuditLog();
             refreshLocationPicker();
@@ -2767,7 +2777,10 @@ async function doPunch(type) {
     
     // ==================== 上班打卡：順便提醒今天的排班 ====================
     // 不等它：查排班要多一趟網路，以前要先查完才開始定位、打卡，網路慢時員工要多等好幾秒
-    if (type === '上班') {
+    // 排班模組關掉、或是彈性上班時沒有「表定上班時間」，不用多查這一趟
+    const shiftOn = !(API_CONFIG.features && API_CONFIG.features.shift === false);
+    const flexible = !API_CONFIG.workSchedule || API_CONFIG.workSchedule.flexible !== false;
+    if (type === '上班' && shiftOn && !flexible) {
         const userId = localStorage.getItem('sessionUserId');
         const now = new Date();
         const currentTime = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;

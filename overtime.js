@@ -333,6 +333,15 @@ async function handleOvertimeSubmit() {
         showNotification(t('OVERTIME_INVALID_HOURS') || '加班時數必須大於0', 'error');
         return;
     }
+    // 以半小時為單位（isHalfHourPick、isHalfHourHours 在 leave.js）
+    if (!isHalfHourPick(startTime) || !isHalfHourPick(endTime)) {
+        showNotification(t('HALF_HOUR_TIME_ONLY'), 'error');
+        return;
+    }
+    if (!isHalfHourHours(hours)) {
+        showNotification(t('HALF_HOUR_HOURS_ONLY', { hours: hours }), 'error');
+        return;
+    }
     
     //  檢查是否超過本月上限
     const checkResult = await checkMonthlyOvertimeLimit(overtimeDate, hours);

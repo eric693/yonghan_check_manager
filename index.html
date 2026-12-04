@@ -633,7 +633,7 @@
                                            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                                         開始時間
                                     </label>
-                                    <input type="time" 
+                                    <input type="time" step="1800"
                                            id="overtime-start-time" 
                                            class="w-full p-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm dark:bg-gray-700 dark:text-white focus:ring-indigo-500 focus:border-indigo-500">
                                 </div>
@@ -643,7 +643,7 @@
                                            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                                         結束時間
                                     </label>
-                                    <input type="time" 
+                                    <input type="time" step="1800"
                                            id="overtime-end-time" 
                                            class="w-full p-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm dark:bg-gray-700 dark:text-white focus:ring-indigo-500 focus:border-indigo-500">
                                 </div>
@@ -821,7 +821,7 @@
                                     </label>
                                     <input type="datetime-local" 
                                         id="leave-start-datetime" 
-                                        step="60"
+                                        step="1800"
                                         onchange="updateWorkHoursPreview()"
                                         class="w-full p-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm dark:bg-gray-700 dark:text-white focus:ring-indigo-500 focus:border-indigo-500">
                                 </div>
@@ -833,7 +833,7 @@
                                     </label>
                                     <input type="datetime-local" 
                                         id="leave-end-datetime" 
-                                        step="60"
+                                        step="1800"
                                         onchange="updateWorkHoursPreview()"
                                         class="w-full p-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm dark:bg-gray-700 dark:text-white focus:ring-indigo-500 focus:border-indigo-500">
                                 </div>
@@ -1295,7 +1295,7 @@
                         </div>
                     </div>
                     <!-- 費用申請審核 -->
-                    <div class="card p-6">
+                    <div id="admin-expense-card" class="card p-6">
                         <h2 data-i18n="EXPENSE_PENDING_TITLE" class="text-xl font-bold text-gray-800 dark:text-white mb-2">待審核費用申請</h2>
                         <p data-i18n="EXPENSE_PENDING_DESCRIPTION" class="text-gray-500 dark:text-gray-400 mb-4">審核員工的預支與報銷申請</p>
                         <div id="expense-pending-empty" class="text-center text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/30 p-4 rounded-lg" style="display: none;">

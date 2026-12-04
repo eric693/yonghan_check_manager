@@ -165,7 +165,11 @@
 
     GROUPS.forEach(group => {
       // 說明資料裡沒有的模組就跳過，整組都沒有就連標題都不要出現
-      const available = group.modules.filter(([key]) => helpData.modules[key]);
+      // config.js 關掉的模組（features）不放進手冊
+      const features = (typeof API_CONFIG !== 'undefined' && API_CONFIG.features) || {};
+      const hidden = key => (features.shift === false && (key === 'shift-view' || group.labelKey === 'MANUAL_GROUP_SHIFT')) ||
+                            (features.expense === false && key === 'expense-view');
+      const available = group.modules.filter(([key]) => helpData.modules[key] && !hidden(key));
       if (available.length === 0) return;
 
       const groupTitle = tr(group.labelKey, group.fallback);

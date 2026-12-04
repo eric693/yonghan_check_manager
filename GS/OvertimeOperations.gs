@@ -33,6 +33,14 @@ function submitOvertimeRequest(sessionToken, overtimeDate, startTime, endTime, h
   const user = employee.user;
   if (!user) return { ok: false, code: "ERR_SESSION_INVALID" };
   
+  // 加班以半小時為單位：時間只能是整點或半點，時數是 0.5 的倍數
+  if (!isHalfHourTime_(startTime) || !isHalfHourTime_(endTime)) {
+    return { ok: false, code: "ERR_HALF_HOUR_TIME", msg: "開始和結束時間只能選整點或半點（例如 19:00、19:30）" };
+  }
+  if (!isHalfHourMultiple_(hours)) {
+    return { ok: false, code: "ERR_HALF_HOUR_HOURS", msg: "加班時數要以半小時為單位，最少 0.5 小時" };
+  }
+
   const sheet = initOvertimeSheet();
   
   //  防重複提交

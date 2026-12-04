@@ -72,13 +72,19 @@ function submitLeaveRequest(sessionToken, leaveType, startDateTime, endDateTime,
       };
     }
 
-    // 可以選到分鐘（以前只能整點）；秒數一律去掉
+    // 請假以半小時為單位：開始、結束只能是整點或半點
     start.setSeconds(0, 0);
     end.setSeconds(0, 0);
+    if (start.getMinutes() % 30 !== 0 || end.getMinutes() % 30 !== 0) {
+      return { ok: false, code: "ERR_HALF_HOUR_TIME", msg: "開始和結束時間只能選整點或半點（例如 09:00、09:30）" };
+    }
 
     Logger.log(' 計算工作時數和天數（無時段限制）...');
     
     const { workHours, days } = calculateWorkHoursAndDays_Unlimited(start, end);
+    if (!isHalfHourMultiple_(workHours)) {
+      return { ok: false, code: "ERR_HALF_HOUR_HOURS", msg: `請假時數要以半小時為單位，最少 0.5 小時（目前 ${workHours} 小時）` };
+    }
     
     Logger.log(`   工作時數: ${workHours} 小時`);
     Logger.log(`   天數: ${days} 天`);
@@ -231,6 +237,18 @@ const DEFAULT_WORK_SCHEDULE = {
   flexible: true,
   requiredHours: 9
 };
+
+/** 時數是不是 0.5 的倍數、而且至少 0.5（請假、加班都以半小時為單位） */
+function isHalfHourMultiple_(hours) {
+  const h = Number(hours);
+  return isFinite(h) && h >= 0.5 && Math.abs(h * 2 - Math.round(h * 2)) < 1e-6;
+}
+
+/** "HH:mm" 是不是整點或半點 */
+function isHalfHourTime_(hhmm) {
+  const m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/);
+  return !!m && Number(m[2]) % 30 === 0;
+}
 
 /** 彈性上班時，一天最多算幾分鐘的請假（要待滿的時數扣掉午休） */
 function flexDayLeaveMinutes_(schedule) {
@@ -1399,15 +1417,26 @@ function writeAnnualLeaveSync_(sheet, rowNumber, row, sync) {
  */
 function syncAnnualLeave_(onlyUserId) {
   const sheet = getLeaveBalanceSheet();
+  const today = new Date();
+  const needsSync = row => {
+    const uid = String(row[0] || '').trim();
+    if (!uid || (onlyUserId && uid !== String(onlyUserId).trim())) return false;
+    const sync = computeAnnualLeaveSync_(row, today);
+    return !!(sync && sync.changed);
+  };
+
+  // 先不鎖：絕大多數時候沒有要推進的，直接回傳，不用排隊等別人
+  const first = sheet.getDataRange().getValues();
+  if (!first.slice(1).some(needsSync)) return { sheet, values: first, updated: 0 };
+
   const lock = LockService.getScriptLock();
-  const locked = lock.tryLock(20000);
+  const locked = lock.tryLock(5000);
   try {
-    if (locked) ensureAnnualLeaveHeaders_(sheet);
+    if (!locked) return { sheet, values: first, updated: 0 };   // 別人正在改，這次先不推進，下次再說
+    ensureAnnualLeaveHeaders_(sheet);
     const values = sheet.getDataRange().getValues();
     let updated = 0;
-    if (!locked) return { sheet, values, updated };   // 別人正在改，這次先不推進，下次再說
 
-    const today = new Date();
     for (let i = 1; i < values.length; i++) {
       const uid = String(values[i][0] || '').trim();
       if (!uid || (onlyUserId && uid !== String(onlyUserId).trim())) continue;

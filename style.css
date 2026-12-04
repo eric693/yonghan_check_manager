@@ -134,9 +134,11 @@ html.dark .btn-secondary:hover {
 /* --- Notification --- */
 .notification {
     position: fixed;
-    top: 1rem;
+    /* 要蓋在彈出視窗（z-50）上面，不然補打卡視窗開著時看不到錯誤訊息；iPhone 避開瀏海 */
+    top: calc(env(safe-area-inset-top, 0px) + 1rem);
     right: 1rem;
-    z-index: 50;
+    max-width: calc(100vw - 2rem);
+    z-index: 10000;
     border-radius: 0.5rem;
     padding: 1rem 1.5rem;
     box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
